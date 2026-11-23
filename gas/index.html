@@ -777,6 +777,56 @@
         });
       }
 
+      // --- 共用輔助：解析 Google Drive 照片連結並產生相簿網格 HTML ---
+      function buildGalleryHtml(imageField) {
+        const rawImage = (imageField !== undefined && imageField !== null) ? String(imageField).trim() : "";
+        if (!rawImage) return "";
+
+        let imageUrls = [];
+        const matches = rawImage.matchAll(/\/d\/([a-zA-Z0-9_-]+)|id=([a-zA-Z0-9_-]+)/g);
+        for (const m of matches) {
+          const fileId = m[1] || m[2];
+          if (fileId) {
+            imageUrls.push("https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1600");
+          }
+        }
+
+        const count = imageUrls.length;
+        if (count === 0) return "";
+
+        const gridClass = count === 1 ? "gallery-grid-1" : (count === 2 ? "gallery-grid-2" : (count === 3 ? "gallery-grid-3" : "gallery-grid-4"));
+        const displayUrls = count > 4 ? imageUrls.slice(0, 4) : imageUrls;
+        const safeUrlArray = JSON.stringify(imageUrls).replace(/"/g, '&quot;');
+
+        const itemsHtml = displayUrls.map((url, idx) => {
+          const isFourthAndMore = (idx === 3 && count > 4);
+          const moreBadge = isFourthAndMore ? `<div class="gallery-more-overlay">+${count - 3}</div>` : "";
+          return `
+            <div class="gallery-item skeleton-shimmer" onclick="openLightbox(${safeUrlArray}, ${idx})">
+              <img src="${url}" loading="lazy" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');" onerror="this.parentElement.style.display='none'">
+              ${moreBadge}
+            </div>`;
+        }).join("");
+
+        return `<div class="gallery-grid ${gridClass}">${itemsHtml}</div>`;
+      }
+
+      // --- 共用輔助：解析標籤字串並產生可點選 Hashtag 徽章 HTML ---
+      function buildTagsHtml(tagsField) {
+        const rawTags = (tagsField !== undefined && tagsField !== null) ? String(tagsField).trim() : "";
+        if (!rawTags) return "";
+
+        const tagList = rawTags.split(/[\s,]+/).filter(t => t.trim().length > 0);
+        if (tagList.length === 0) return "";
+
+        return `<div style="margin-top:12px;">` +
+          tagList.map(t => {
+            const clean = t.startsWith('#') ? t : ('#' + t);
+            const jsSafe = clean.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            return `<span class="tag-badge" onclick="filterByTag('${escapeHtml(jsSafe)}')">${escapeHtml(clean)}</span>`;
+          }).join("") + `</div>`;
+      }
+
       // --- ✨ 讀取「那年今天」歷史回憶 ---
       function loadOnThisDay() {
         const container = document.getElementById("onThisDayContainer");
@@ -791,10 +841,14 @@
                 </div>`;
             items.forEach(item => {
               const year = item.dateStr ? item.dateStr.split('/')[0] : '';
+              const galleryHtml = buildGalleryHtml(item.image);
+              const tagsHtml = buildTagsHtml(item.tags);
               html += `
                 <div class="on-this-day-item">
-                  <div style="font-weight:700; color:#b78103; font-size:0.95em; margin-bottom:4px;">📅 ${year} 年的今天</div>
+                  <div style="font-weight:700; color:#b78103; font-size:0.95em; margin-bottom:4px;">📅 ${escapeHtml(year)} 年的今天</div>
                   <div style="font-size:1.05em; color:#333; line-height:1.6; white-space:pre-wrap;">${linkify(item.content)}</div>
+                  ${galleryHtml}
+                  ${tagsHtml}
                 </div>`;
             });
             html += `</div>`;
@@ -1145,51 +1199,13 @@
           dailyEntries.sort(function(a, b) { return a.time.localeCompare(b.time); });
 
           var entriesHtml = dailyEntries.map(function(entry) {
-            // 1. 解析多圖網址
-            let imageUrls = [];
-            if (entry.image && entry.image.trim() !== "") {
-              const matches = entry.image.matchAll(/\/d\/([a-zA-Z0-9_-]+)|id=([a-zA-Z0-9_-]+)/g);
-              for (const m of matches) {
-                const fileId = m[1] || m[2];
-                if (fileId) {
-                  imageUrls.push("https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1600");
-                }
-              }
-            }
+            // 1. 構建相簿網格排版
+            const galleryHtml = buildGalleryHtml(entry.image);
 
-            // 2. 構建相簿網格排版
-            let galleryHtml = "";
-            const count = imageUrls.length;
-            if (count > 0) {
-              const gridClass = count === 1 ? "gallery-grid-1" : (count === 2 ? "gallery-grid-2" : (count === 3 ? "gallery-grid-3" : "gallery-grid-4"));
-              const displayUrls = count > 4 ? imageUrls.slice(0, 4) : imageUrls;
-              
-              const itemsHtml = displayUrls.map((url, idx) => {
-                const isFourthAndMore = (idx === 3 && count > 4);
-                const moreBadge = isFourthAndMore ? `<div class="gallery-more-overlay">+${count - 3}</div>` : "";
-                const safeUrlArray = JSON.stringify(imageUrls).replace(/"/g, '&quot;');
-                return `
-                  <div class="gallery-item skeleton-shimmer" onclick="openLightbox(${safeUrlArray}, ${idx})">
-                    <img src="${url}" loading="lazy" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');" onerror="this.parentElement.style.display='none'">
-                    ${moreBadge}
-                  </div>`;
-              }).join("");
+            // 2. 標籤徽章化
+            const tagsHtml = buildTagsHtml(entry.tags);
 
-              galleryHtml = `<div class="gallery-grid ${gridClass}">${itemsHtml}</div>`;
-            }
-
-            // 3. 標籤徽章化
-            let tagsHtml = "";
-            if (entry.tags && entry.tags.trim() !== "") {
-              const tagList = entry.tags.split(/[\s,]+/).filter(t => t.trim().length > 0);
-              tagsHtml = `<div style="margin-top:12px;">` + 
-                tagList.map(t => {
-                  const clean = t.startsWith('#') ? t : ('#' + t);
-                  return `<span class="tag-badge" onclick="filterByTag('${clean}')">${escapeHtml(clean)}</span>`;
-                }).join("") + `</div>`;
-            }
-
-            // 4. AI 溫暖評語展示
+            // 3. AI 溫暖評語展示
             let aiHtml = "";
             if (entry.ai_summary && entry.ai_summary.trim() !== "") {
               aiHtml = `
@@ -1261,37 +1277,8 @@
           dailyEntries.sort(function(a, b) { return a.time.localeCompare(b.time); });
 
           var entriesHtml = dailyEntries.map(function(entry) {
-            let imageUrls = [];
-            if (entry.image && entry.image.trim() !== "") {
-              const matches = entry.image.matchAll(/\/d\/([a-zA-Z0-9_-]+)|id=([a-zA-Z0-9_-]+)/g);
-              for (const m of matches) {
-                const fileId = m[1] || m[2];
-                if (fileId) imageUrls.push("https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1600");
-              }
-            }
-
-            let galleryHtml = "";
-            const count = imageUrls.length;
-            if (count > 0) {
-              const gridClass = count === 1 ? "gallery-grid-1" : (count === 2 ? "gallery-grid-2" : (count === 3 ? "gallery-grid-3" : "gallery-grid-4"));
-              const displayUrls = count > 4 ? imageUrls.slice(0, 4) : imageUrls;
-              const itemsHtml = displayUrls.map((url, idx) => {
-                const isFourthAndMore = (idx === 3 && count > 4);
-                const moreBadge = isFourthAndMore ? `<div class="gallery-more-overlay">+${count - 3}</div>` : "";
-                const safeUrlArray = JSON.stringify(imageUrls).replace(/"/g, '&quot;');
-                return `<div class="gallery-item skeleton-shimmer" onclick="openLightbox(${safeUrlArray}, ${idx})"><img src="${url}" loading="lazy" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');" onerror="this.parentElement.style.display='none'">${moreBadge}</div>`;
-              }).join("");
-              galleryHtml = `<div class="gallery-grid ${gridClass}">${itemsHtml}</div>`;
-            }
-
-            let tagsHtml = "";
-            if (entry.tags && entry.tags.trim() !== "") {
-              const tagList = entry.tags.split(/[\s,]+/).filter(t => t.trim().length > 0);
-              tagsHtml = `<div style="margin-top:12px;">` + tagList.map(t => {
-                const clean = t.startsWith('#') ? t : ('#' + t);
-                return `<span class="tag-badge" onclick="filterByTag('${clean}')">${escapeHtml(clean)}</span>`;
-              }).join("") + `</div>`;
-            }
+            const galleryHtml = buildGalleryHtml(entry.image);
+            const tagsHtml = buildTagsHtml(entry.tags);
 
             let aiHtml = "";
             if (entry.ai_summary && entry.ai_summary.trim() !== "") {
