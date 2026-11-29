@@ -2,7 +2,8 @@
 <html>
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>Smart Life Log</title>
     
     <link rel="manifest" href="manifest.json">
@@ -31,7 +32,7 @@
       textarea, input[type="text"], input[type="date"] { width: 100%; padding: 14px; margin-bottom: 16px; border: 2px solid #e9ecef; border-radius: 10px; font-size: 16px; box-sizing: border-box; transition: border-color 0.3s; background: #f8f9fa; }
       textarea:focus, input:focus { border-color: #5e72e4; outline: none; background: white; }
       textarea { height: 150px; resize: none; font-family: inherit; }
-      button { transition: transform 0.1s; }
+      button { transition: transform 0.1s; touch-action: manipulation; }
       button:active { transform: scale(0.98); }
       button.primary-btn { width: 100%; padding: 16px; background: linear-gradient(135deg, #5e72e4 0%, #825ee4 100%); color: white; border: none; border-radius: 10px; font-size: 18px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 15px rgba(94, 114, 228, 0.3); }
       button.secondary-btn { width: 100%; padding: 14px; background-color: #2dce89; color: white; border: none; border-radius: 10px; font-size: 16px; cursor: pointer; margin-top: 10px; box-shadow: 0 4px 15px rgba(45, 206, 137, 0.3); }
@@ -110,17 +111,89 @@
       /* 超過 4 張的多圖 +N 徽章 */
       .gallery-more-overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.5); color: white; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; border-radius: 8px; backdrop-filter: blur(2px); }
 
-      /* --- ✨ 新增：照片全螢幕燈箱 (Lightbox) --- */
-      .lightbox-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.92); z-index: 3000; justify-content: center; align-items: center; user-select: none; }
-      .lightbox-modal.active { display: flex; animation: fadeIn 0.25s ease; }
-      .lightbox-content { max-width: 92%; max-height: 88vh; position: relative; display: flex; flex-direction: column; align-items: center; }
-      .lightbox-content img { max-width: 100%; max-height: 80vh; object-fit: contain; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
+      /* --- ✨ 新增：原生 <dialog> 與照片全螢幕燈箱 (Lightbox) --- */
+      dialog.ll-dialog {
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: inherit;
+        max-width: 96vw;
+        max-height: 94dvh;
+        overflow: auto;
+        margin: auto;
+        opacity: 0;
+        transition-property: opacity, transform, display, overlay;
+        transition-duration: 0.22s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        dialog.ll-dialog { transform: scale(0.96); }
+      }
+      dialog.ll-dialog:modal { overscroll-behavior: contain; }
+      dialog.ll-dialog::backdrop {
+        background-color: rgba(0, 0, 0, 0);
+        overflow: hidden;
+        overscroll-behavior: contain;
+        transition-property: background-color, backdrop-filter, display, overlay;
+        transition-duration: 0.22s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+      }
+      dialog.ll-dialog[open]:where(:not([data-closing])) {
+        opacity: 1;
+        @starting-style { opacity: 0; }
+        @media (prefers-reduced-motion: no-preference) {
+          transform: scale(1);
+          @starting-style { transform: scale(0.96); }
+        }
+      }
+      dialog.ll-dialog.ll-edit-dialog[open]:where(:not([data-closing]))::backdrop {
+        background-color: rgba(0, 0, 0, 0.6);
+        backdrop-filter: blur(5px);
+        @starting-style { background-color: rgba(0, 0, 0, 0); }
+      }
+      dialog.ll-dialog.ll-lightbox-dialog[open]:where(:not([data-closing]))::backdrop {
+        background-color: rgba(0, 0, 0, 0.92);
+        @starting-style { background-color: rgba(0, 0, 0, 0); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        dialog.ll-dialog,
+        dialog.ll-dialog::backdrop { transition-duration: 0.1s; }
+      }
+      .ll-edit-dialog > .edit-modal-card {
+        background: white;
+        width: min(90vw, 500px);
+        padding: 30px;
+        border-radius: 16px;
+        box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+        box-sizing: border-box;
+      }
+      .lightbox-stage {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: min(90vw, 320px);
+        min-height: 220px;
+        padding: 12px 56px;
+        box-sizing: border-box;
+        user-select: none;
+      }
+      .lightbox-content { max-width: 82vw; max-height: 88vh; position: relative; display: flex; flex-direction: column; align-items: center; }
+      .lightbox-content img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
       .lightbox-counter { color: rgba(255,255,255,0.85); font-size: 14px; margin-top: 12px; font-weight: 500; letter-spacing: 1px; }
-      .lightbox-btn { position: absolute; background: rgba(255,255,255,0.15); color: white; border: none; border-radius: 50%; width: 44px; height: 44px; font-size: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; z-index: 3010; }
+      .lightbox-btn { position: absolute; background: rgba(255,255,255,0.18); color: white; border: none; border-radius: 50%; width: 42px; height: 42px; font-size: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; z-index: 2; }
       .lightbox-btn:hover { background: rgba(255,255,255,0.35); transform: scale(1.08); }
-      .lightbox-close { top: 20px; right: 20px; }
-      .lightbox-prev { left: 20px; top: 50%; transform: translateY(-50%); }
-      .lightbox-next { right: 20px; top: 50%; transform: translateY(-50%); }
+      .lightbox-close { top: 8px; right: 8px; }
+      .lightbox-prev { left: 8px; top: 50%; transform: translateY(-50%); }
+      .lightbox-next { right: 8px; top: 50%; transform: translateY(-50%); }
+
+      /* 長日記清單延後離屏渲染 */
+      #diaryContainer .diary-card:nth-child(n+6) {
+        content-visibility: auto;
+        contain-intrinsic-size: auto none auto 320px;
+      }
 
       /* --- ✨ 新增：AI 溫暖生活評語卡片 (AI_Summary) --- */
       .ai-summary-box { background: linear-gradient(135deg, #f7f5ff 0%, #fcfaff 100%); border-left: 3px solid #825ee4; border-radius: 8px; padding: 12px 16px; margin-top: 15px; display: flex; align-items: flex-start; gap: 10px; box-shadow: 0 2px 8px rgba(130, 94, 228, 0.06); }
@@ -316,10 +389,10 @@
       </div>
     </div>
 
-    <!-- 編輯彈窗 -->
-    <div id="editModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.6); z-index:2000; backdrop-filter: blur(5px);">
-      <div style="background:white; margin: 10% auto; width: 85%; max-width:500px; padding:30px; border-radius:16px; box-shadow:0 10px 40px rgba(0,0,0,0.3);">
-        <h3 style="margin-top:0; color:#5e72e4; text-align:center;">✏️ 編輯日記</h3>
+    <!-- 編輯彈窗 (原生 <dialog>) -->
+    <dialog id="editModal" class="ll-dialog ll-edit-dialog" closedby="any" aria-labelledby="editModalTitle">
+      <div class="edit-modal-card">
+        <h3 id="editModalTitle" style="margin-top:0; color:#5e72e4; text-align:center;">✏️ 編輯日記</h3>
         <input type="hidden" id="editId">
         <label>內容</label><textarea id="editContent" style="height:150px;"></textarea>
         <label>標籤</label><input type="text" id="editTags">
@@ -333,22 +406,24 @@
         <div class="paste-hint" style="margin-top: 4px; margin-bottom: 12px;">💡 提示：電腦版亦可按 <kbd>Ctrl + V</kbd> 貼上截圖</div>
         <div id="editPreviewContainer" class="preview-container"></div>
         <div style="display:flex; gap:15px; margin-top:15px;">
-          <button onclick="closeEditModal()" style="flex:1; padding:12px; border:1px solid #ddd; background:white; border-radius:10px; color:#555;">取消</button>
-          <button onclick="saveEdit()" style="flex:1; padding:12px; background:#5e72e4; color:white; border:none; border-radius:10px; font-weight:bold;">儲存修改</button>
+          <button type="button" onclick="closeEditModal()" style="flex:1; padding:12px; border:1px solid #ddd; background:white; border-radius:10px; color:#555;">取消</button>
+          <button type="button" onclick="saveEdit()" style="flex:1; padding:12px; background:#5e72e4; color:white; border:none; border-radius:10px; font-weight:bold;">儲存修改</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <!-- ✨ 全螢幕照片燈箱 (Lightbox) -->
-    <div id="lightboxModal" class="lightbox-modal" onclick="closeLightbox(event)">
-      <button class="lightbox-btn lightbox-close" onclick="closeLightbox(event)" title="關閉">✕</button>
-      <button class="lightbox-btn lightbox-prev" onclick="prevLightbox(event)" title="上一張">‹</button>
-      <button class="lightbox-btn lightbox-next" onclick="nextLightbox(event)" title="下一張">›</button>
-      <div class="lightbox-content" onclick="event.stopPropagation()">
-        <img id="lightboxImg" src="" alt="放大照片">
-        <div id="lightboxCounter" class="lightbox-counter">1 / 1</div>
+    <!-- ✨ 全螢幕照片燈箱 (原生 <dialog> Lightbox) -->
+    <dialog id="lightboxModal" class="ll-dialog ll-lightbox-dialog" closedby="any" aria-label="照片放大檢視">
+      <div class="lightbox-stage">
+        <button type="button" class="lightbox-btn lightbox-close" onclick="closeLightbox(event)" title="關閉" aria-label="關閉燈箱">✕</button>
+        <button type="button" class="lightbox-btn lightbox-prev" onclick="prevLightbox(event)" title="上一張" aria-label="上一張照片">‹</button>
+        <button type="button" class="lightbox-btn lightbox-next" onclick="nextLightbox(event)" title="下一張" aria-label="下一張照片">›</button>
+        <div class="lightbox-content">
+          <img id="lightboxImg" src="" alt="放大照片">
+          <div id="lightboxCounter" class="lightbox-counter">1 / 1</div>
+        </div>
       </div>
-    </div>
+    </dialog>
 
     <script>
       // ⚠️ 部署 Web App 網址
@@ -522,7 +597,7 @@
               const file = new File([blob], `screenshot_${timeStr}.png`, { type: blob.type || 'image/png' });
 
               const editModal = document.getElementById("editModal");
-              if (editModal && editModal.style.display === "block") {
+              if (editModal && editModal.open) {
                 editNewFiles.push(file);
                 renderEditPreview();
               } else if (document.getElementById('page-write') && document.getElementById('page-write').classList.contains('active')) {
@@ -539,7 +614,7 @@
       function renderWritePreviews() {
         const container = document.getElementById("writePreviewContainer");
         if (!container) return;
-        container.innerHTML = "";
+        container.replaceChildren();
         if (writeFiles.length > 0) {
           const header = document.createElement("div");
           header.className = "photo-count-badge";
@@ -892,7 +967,7 @@
 
         apiCall('getRecentDiaries', { offset: currentOffset, limit: LOAD_LIMIT }).then(r => {
            const data = r.data || r; 
-           if (!isLoadMore) container.innerHTML = '';
+           if (!isLoadMore) container.replaceChildren();
 
            if (data && data.length > 0) {
              allLoadedDiaries = allLoadedDiaries.concat(data);
@@ -1182,10 +1257,8 @@
           if (d && d.id) diaryCache[d.id] = d;
         });
 
-        var groupedDiaries = {};
-        diaries.forEach(function(d) {
-          if (!groupedDiaries[d.dateStr]) groupedDiaries[d.dateStr] = [];
-          groupedDiaries[d.dateStr].push(d);
+        var groupedDiaries = Object.groupBy(diaries, function(d) {
+          return d.dateStr;
         });
 
         var sortedDates = Object.keys(groupedDiaries).sort(function(a, b) {
@@ -1221,7 +1294,7 @@
                   <button onclick="openEditModal('${entry.id}')" style="background:none; border:none; cursor:pointer; font-size:1.2em; padding:5px; opacity:0.6;" title="編輯">✏️</button>
                   <button onclick="deleteDiary('${entry.id}')" style="background:none; border:none; cursor:pointer; font-size:1.2em; padding:5px; opacity:0.6;" title="刪除">🗑️</button>
                 </div>
-                <div style="font-size:0.85em; color:#8898aa; margin-bottom:8px;">⏰ ${entry.time}</div>
+                <div style="font-size:0.85em; color:#8898aa; margin-bottom:8px;">⏰ ${escapeHtml(entry.time)}</div>
                 <div id="content-${entry.id}" style="font-size:1.1em; line-height:1.7; color:#333; white-space: pre-wrap; margin-right:30px;">${linkify(entry.content)}</div>
                 ${galleryHtml}
                 ${tagsHtml}
@@ -1237,7 +1310,7 @@
           newHtml += `
             <div class="${cardClass}" id="card-${date.replace(/\//g, '-')}">
               <div class="diary-date-header">
-                <div><span>📅 ${date}</span>${indicatorHtml}</div>
+                <div><span>📅 ${escapeHtml(date)}</span>${indicatorHtml}</div>
                 <div>${jumpBtnHtml}</div>
               </div>
               ${entriesHtml}
@@ -1260,10 +1333,8 @@
           if (d && d.id) diaryCache[d.id] = d;
         });
 
-        var groupedDiaries = {};
-        diaries.forEach(function(d) {
-          if (!groupedDiaries[d.dateStr]) groupedDiaries[d.dateStr] = [];
-          groupedDiaries[d.dateStr].push(d);
+        var groupedDiaries = Object.groupBy(diaries, function(d) {
+          return d.dateStr;
         });
 
         var sortedDates = Object.keys(groupedDiaries).sort(function(a, b) {
@@ -1291,7 +1362,7 @@
                   <button onclick="openEditModal('${entry.id}')" style="background:none; border:none; cursor:pointer; font-size:1.2em; padding:5px; opacity:0.6;" title="編輯">✏️</button>
                   <button onclick="deleteDiary('${entry.id}')" style="background:none; border:none; cursor:pointer; font-size:1.2em; padding:5px; opacity:0.6;" title="刪除">🗑️</button>
                 </div>
-                <div style="font-size:0.85em; color:#8898aa; margin-bottom:8px;">⏰ ${entry.time}</div>
+                <div style="font-size:0.85em; color:#8898aa; margin-bottom:8px;">⏰ ${escapeHtml(entry.time)}</div>
                 <div id="content-${entry.id}" style="font-size:1.1em; line-height:1.7; color:#333; white-space: pre-wrap; margin-right:30px;">${linkify(entry.content)}</div>
                 ${galleryHtml}
                 ${tagsHtml}
@@ -1303,7 +1374,7 @@
           newHtml += `
             <div class="diary-card" id="card-${date.replace(/\//g, '-')}">
               <div class="diary-date-header">
-                <div><span>📅 ${date}</span></div>
+                <div><span>📅 ${escapeHtml(date)}</span></div>
                 <div>${jumpBtnHtml}</div>
               </div>
               ${entriesHtml}
@@ -1313,19 +1384,99 @@
         container.insertAdjacentHTML('afterbegin', newHtml);
       }
 
-      // --- ✨ 照片全螢幕燈箱 (Lightbox) 函式 ---
+      // --- ✨ 原生 <dialog> 生命週期與照片燈箱 (Lightbox) 函式 ---
+      let supportsDisplayTransition;
+      function canTransitionDisplay() {
+        if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+        if (!window.CSS || !window.CSS.supports || !window.CSS.supports('transition-behavior', 'allow-discrete') || !document.body) {
+          return false;
+        }
+        const probe = document.createElement('div');
+        probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+        document.body.appendChild(probe);
+        getComputedStyle(probe).display;
+        probe.style.display = 'none';
+        supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+        probe.remove();
+        return supportsDisplayTransition;
+      }
+
+      function supportsTopLayerExit() {
+        return !!(window.CSS && window.CSS.supports && window.CSS.supports('overlay', 'auto') && canTransitionDisplay());
+      }
+
+      function openDialog(dialog) {
+        if (!dialog) return;
+        dialog.removeAttribute('data-closing');
+        if (!dialog.open) dialog.showModal();
+      }
+
+      async function closeDialog(dialog) {
+        if (!dialog || !dialog.open) return;
+        if (!supportsTopLayerExit()) {
+          dialog.setAttribute('data-closing', '');
+          const animations = dialog.getAnimations({ subtree: true });
+          if (animations.length > 0) {
+            await Promise.race([
+              Promise.allSettled(animations.map(function(a) { return a.finished; })),
+              new Promise(function(r) { setTimeout(r, 400); })
+            ]);
+          }
+          if (!dialog.hasAttribute('data-closing')) return;
+          dialog.removeAttribute('data-closing');
+        }
+        dialog.close();
+      }
+
+      function initLifeLogDialogs() {
+        const dialogs = document.querySelectorAll('dialog.ll-dialog');
+        const needsClosedByFallback = !('closedBy' in HTMLDialogElement.prototype);
+        const isOutsideDialog = function(e, dialog) {
+          const r = dialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+
+        dialogs.forEach(function(dialog) {
+          dialog.addEventListener('cancel', function(event) {
+            if (!supportsTopLayerExit()) {
+              event.preventDefault();
+              closeDialog(dialog);
+            }
+          });
+
+          if (needsClosedByFallback && dialog.getAttribute('closedby') === 'any') {
+            let pressedOutside = false;
+            dialog.addEventListener('pointerdown', function(e) {
+              pressedOutside = isOutsideDialog(e, dialog);
+            });
+            dialog.addEventListener('pointerup', function(e) {
+              if (pressedOutside && isOutsideDialog(e, dialog)) {
+                closeDialog(dialog);
+              }
+              pressedOutside = false;
+            });
+          }
+        });
+
+        const lb = document.getElementById('lightboxModal');
+        if (lb) {
+          lb.addEventListener('close', function() {
+            const img = document.getElementById('lightboxImg');
+            if (img) img.src = '';
+          });
+        }
+      }
+
       function openLightbox(images, index) {
         currentLightboxImages = images;
         currentLightboxIndex = index;
         updateLightboxView();
-        document.getElementById("lightboxModal").classList.add("active");
-        document.body.style.overflow = "hidden";
+        openDialog(document.getElementById("lightboxModal"));
       }
 
       function closeLightbox(e) {
         if (e) e.stopPropagation();
-        document.getElementById("lightboxModal").classList.remove("active");
-        document.body.style.overflow = "";
+        closeDialog(document.getElementById("lightboxModal"));
       }
 
       function prevLightbox(e) {
@@ -1360,12 +1511,11 @@
         }
       }
 
-      // 燈箱鍵盤支援 (ESC, Left, Right)
+      // 燈箱左右切換鍵盤支援 (Esc 由原生 <dialog> 處理)
       window.addEventListener("keydown", function(e) {
         const modal = document.getElementById("lightboxModal");
-        if (!modal.classList.contains("active")) return;
-        if (e.key === "Escape") closeLightbox();
-        else if (e.key === "ArrowLeft") prevLightbox();
+        if (!modal || !modal.open) return;
+        if (e.key === "ArrowLeft") prevLightbox();
         else if (e.key === "ArrowRight") nextLightbox();
       });
 
@@ -1444,14 +1594,14 @@
 
         renderExistingPhotos();
         renderEditPreview();
-        document.getElementById("editModal").style.display = "block";
+        openDialog(document.getElementById("editModal"));
       }
       
       function closeEditModal() { 
         editNewFiles = [];
         editExistingPhotosList = [];
         editExistingImage = "";
-        document.getElementById("editModal").style.display = "none"; 
+        closeDialog(document.getElementById("editModal")); 
       }
 
       function renderExistingPhotos() {
@@ -1461,7 +1611,7 @@
 
         if (!editExistingPhotosList || editExistingPhotosList.length === 0) {
           section.style.display = "none";
-          container.innerHTML = "";
+          container.replaceChildren();
           hintEl.innerText = "";
           return;
         }
@@ -1517,7 +1667,7 @@
       function renderEditPreview() {
         const container = document.getElementById("editPreviewContainer");
         if (!container) return;
-        container.innerHTML = "";
+        container.replaceChildren();
         if (editNewFiles.length > 0) {
           const header = document.createElement("div");
           header.className = "photo-count-badge";
@@ -1630,6 +1780,7 @@
 
       // --- 頁面初始化 ---
       window.addEventListener('DOMContentLoaded', function() {
+        initLifeLogDialogs();
         loadDraft();
       });
     </script>
