@@ -29,6 +29,8 @@ DEFAULT_TAG = "#我的年代照"
 DEFAULT_STATE_PATH = Path(
     r"C:\Users\USER\.gemini\config\skills\life-log-chrono-importer\sync-state.json"
 )
+API_TOKEN_ENV_VAR = "LIFE_LOG_API_TOKEN"
+DEFAULT_TOKEN_PATH = DEFAULT_STATE_PATH.parent / "api-token.txt"
 GAS_API_URL = (
     "https://script.google.com/macros/s/"
     "AKfycbwaAPptJqC2a6yjgMas4VSr5D5YncKopX1h-n4joKtYnERwPvV6eCNOjYYKpErN_ao8/exec"
@@ -577,9 +579,37 @@ def optimize_image(path: Path) -> dict:
         }
 
 
-def post_gas(action: str, data: dict, timeout: int = 120) -> dict:
+def resolve_api_token(cli_token: str | None, token_file: Path | None) -> str:
+    """Resolve GAS API token from CLI flag, environment variable, or local token file."""
+    candidates: list[str] = []
+    if cli_token:
+        candidates.append(cli_token.strip())
+    env_val = os.environ.get(API_TOKEN_ENV_VAR, "").strip()
+    if env_val:
+        candidates.append(env_val)
+    if token_file and token_file.is_file():
+        file_val = token_file.read_text(encoding="utf-8").strip()
+        if file_val:
+            candidates.append(file_val)
+
+    for token in candidates:
+        if token:
+            return token
+
+    raise RuntimeError(
+        "找不到 API 密鑰。請透過以下任一方式提供（勿寫入 Git 程式庫）：\n"
+        f"  1. 設定環境變數 {API_TOKEN_ENV_VAR}\n"
+        f"  2. 將密鑰存於 {DEFAULT_TOKEN_PATH}\n"
+        "  3. 執行時加上 --token <密鑰>"
+    )
+
+
+def post_gas(action: str, data: dict, api_token: str, timeout: int = 120) -> dict:
     """Send POST JSON payload to GAS Web App and return decoded JSON response."""
-    body = json.dumps({"action": action, "data": data}, ensure_ascii=False).encode("utf-8")
+    body = json.dumps(
+        {"action": action, "token": api_token, "data": data},
+        ensure_ascii=False,
+    ).encode("utf-8")
     req = urllib.request.Request(
         GAS_API_URL,
         data=body,
@@ -590,23 +620,27 @@ def post_gas(action: str, data: dict, timeout: int = 120) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def fetch_existing_by_id(tag: str) -> dict[str, dict]:
+def fetch_existing_by_id(tag: str, api_token: str) -> dict[str, dict]:
     """Fetch existing diaries matching tag from GAS and index them by entry id."""
-    resp = post_gas("searchLogs", {"keyword": tag, "searchDate": ""}, timeout=60)
+    resp = post_gas("searchLogs", {"keyword": tag, "searchDate": ""}, api_token, timeout=60)
     if not isinstance(resp, dict) or resp.get("success") is False:
         raise RuntimeError(f"查詢雲端既有日記失敗：{resp}")
     rows = resp.get("data") or []
     return {str(r["id"]): r for r in rows if r and r.get("id")}
 
 
-def post_with_retry(action: str, payload: dict, validate_fn) -> dict:
+def post_with_retry(action: str, payload: dict, api_token: str, validate_fn) -> dict:
     """Post to GAS with exponential backoff retries (up to 4 attempts total)."""
     last_err = None
     for attempt in range(1, 5):
         try:
-            resp = post_gas(action, payload, timeout=120)
+            resp = post_gas(action, payload, api_token, timeout=120)
+            if isinstance(resp, dict) and resp.get("code") in (403, 503):
+                raise ValueError(f"存取驗證失敗 (code={resp.get('code')}): {resp.get('message')}")
             validate_fn(resp)
             return resp
+        except ValueError:
+            raise
         except Exception as exc:
             last_err = exc
             if attempt < 4:
@@ -669,6 +703,7 @@ def print_plan_summary(
 def execute_sync(
     actions: list[SyncAction],
     tag: str,
+    api_token: str,
     sync_state: dict,
     state_path: Path,
     no_sort: bool = False,
@@ -715,7 +750,7 @@ def execute_sync(
                         if got != expected_n:
                             raise RuntimeError(f"上傳張數不符：預期 {expected_n}，實得 {got}")
 
-                resp = post_with_retry("saveDiaryV8", payload, _validate_create)
+                resp = post_with_retry("saveDiaryV8", payload, api_token, _validate_create)
                 consecutive_failures = 0
                 record_synced_paths(sync_state, g, act.new_paths, state_path)
                 if resp.get("skipped"):
@@ -751,7 +786,7 @@ def execute_sync(
                     if not isinstance(resp, dict) or not resp.get("success"):
                         raise RuntimeError(f"updateLog 回傳失敗：{resp}")
 
-                post_with_retry("updateLog", payload, _validate_update)
+                post_with_retry("updateLog", payload, api_token, _validate_update)
                 consecutive_failures = 0
                 record_synced_paths(sync_state, g, act.new_paths, state_path)
                 appended_count += 1
@@ -773,6 +808,7 @@ def execute_sync(
         sort_resp = post_with_retry(
             "sortLogs",
             {},
+            api_token,
             lambda r: None if (isinstance(r, dict) and r.get("success")) else (_ for _ in ()).throw(
                 RuntimeError(f"sortLogs 失敗：{r}")
             ),
@@ -866,6 +902,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="若資料夾內出現不符合命名規則的檔案立即中止",
     )
+    parser.add_argument(
+        "--token",
+        type=str,
+        default=None,
+        help=f"GAS API 密鑰（若未指定則讀取環境變數 {API_TOKEN_ENV_VAR} 或 --token-file）",
+    )
+    parser.add_argument(
+        "--token-file",
+        type=Path,
+        default=DEFAULT_TOKEN_PATH,
+        help=f"本機 API 密鑰檔案路徑（預設：{DEFAULT_TOKEN_PATH}）",
+    )
     return parser
 
 
@@ -916,7 +964,13 @@ def main(argv: list[str] | None = None) -> int:
         f"本機狀態檔：{state_path}（"
         f"{'已載入 ' + str(len(sync_state['synced_md5'])) + ' 筆 MD5' if sync_state['synced_md5'] else '尚未初始化'}）"
     )
-    existing_by_id = fetch_existing_by_id(tag)
+    try:
+        api_token = resolve_api_token(args.token, args.token_file)
+    except RuntimeError as exc:
+        print(f"錯誤：{exc}", file=sys.stderr)
+        return 1
+
+    existing_by_id = fetch_existing_by_id(tag, api_token)
     print(f"雲端既有 {tag} 日記：{len(existing_by_id)} 篇\n")
 
     actions = plan_sync_actions(
@@ -936,6 +990,7 @@ def main(argv: list[str] | None = None) -> int:
     execute_sync(
         actions,
         tag=tag,
+        api_token=api_token,
         sync_state=sync_state,
         state_path=state_path,
         no_sort=args.no_sort,

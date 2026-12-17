@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-Hant">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
@@ -18,8 +18,11 @@
       /* --- 基礎與版面排版 --- */
       body { font-family: 'Noto Sans TC', sans-serif; background-color: #525f7f; margin: 0; padding: 0; color: #333; padding-bottom: 100px; }
       .container { max-width: 600px; margin: 0 auto; min-height: 100vh; padding: 20px; background: transparent; }
-      .nav-bar { position: fixed; bottom: 0; left: 0; width: 100%; background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); display: flex; justify-content: center; padding: 15px 0; box-shadow: 0 -4px 20px rgba(0,0,0,0.15); z-index: 1000; gap: 30px; }
-      .nav-item { text-align: center; color: #8898aa; cursor: pointer; width: 110px; padding: 8px 0; border-radius: 30px; transition: all 0.3s ease; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+      .nav-bar { position: fixed; bottom: 0; left: 0; width: 100%; background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); display: flex; justify-content: center; padding: 15px 0; box-shadow: 0 -4px 20px rgba(0,0,0,0.15); z-index: 1000; gap: 16px; }
+      .nav-item { text-align: center; color: #8898aa; cursor: pointer; width: 96px; padding: 8px 0; border-radius: 30px; transition: all 0.3s ease; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+      .nav-item-btn { background: transparent; border: none; font: inherit; }
+      .nav-item.auth-locked { color: #d97706; background-color: #fffbeb; }
+      .nav-item.auth-unlocked { color: #15803d; }
       .nav-item.active { color: #5e72e4; background-color: #f4f7fe; font-weight: bold; transform: translateY(-2px); box-shadow: 0 4px 10px rgba(94, 114, 228, 0.15); }
       .nav-icon { font-size: 20px; margin-bottom: 2px; }
       .nav-text { font-size: 13px; }
@@ -29,8 +32,9 @@
       #page-write { background: white; padding: 30px; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); }
       h2 { color: #525f7f; margin-top: 0; text-align: center; font-weight: 700; margin-bottom: 25px; }
       label { display: block; margin-bottom: 8px; font-weight: 500; color: #555; font-size: 0.95em; }
-      textarea, input[type="text"], input[type="date"] { width: 100%; padding: 14px; margin-bottom: 16px; border: 2px solid #e9ecef; border-radius: 10px; font-size: 16px; box-sizing: border-box; transition: border-color 0.3s; background: #f8f9fa; }
+      textarea, input[type="text"], input[type="password"], input[type="date"] { width: 100%; padding: 14px; margin-bottom: 16px; border: 2px solid #e9ecef; border-radius: 10px; font-size: max(1rem, 1em); box-sizing: border-box; transition: border-color 0.3s; background: #f8f9fa; font-family: inherit; }
       textarea:focus, input:focus { border-color: #5e72e4; outline: none; background: white; }
+      textarea:focus-visible, input:focus-visible, button:focus-visible { outline: 3px solid #0b57d0; outline-offset: 2px; }
       textarea { height: 150px; resize: none; font-family: inherit; }
       button { transition: transform 0.1s; touch-action: manipulation; }
       button:active { transform: scale(0.98); }
@@ -148,7 +152,8 @@
           @starting-style { transform: scale(0.96); }
         }
       }
-      dialog.ll-dialog.ll-edit-dialog[open]:where(:not([data-closing]))::backdrop {
+      dialog.ll-dialog.ll-edit-dialog[open]:where(:not([data-closing]))::backdrop,
+      dialog.ll-dialog.ll-auth-dialog[open]:where(:not([data-closing]))::backdrop {
         background-color: rgba(0, 0, 0, 0.6);
         backdrop-filter: blur(5px);
         @starting-style { background-color: rgba(0, 0, 0, 0); }
@@ -168,6 +173,72 @@
         border-radius: 16px;
         box-shadow: 0 10px 40px rgba(0,0,0,0.3);
         box-sizing: border-box;
+      }
+      .ll-auth-dialog > .auth-modal-card {
+        background: white;
+        width: min(90vw, 440px);
+        padding: 28px;
+        border-radius: 16px;
+        box-shadow: 0 12px 40px rgba(0,0,0,0.3);
+        box-sizing: border-box;
+      }
+      .token-input-wrapper {
+        position: relative;
+        display: flex;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .token-input-wrapper input {
+        margin-bottom: 0;
+        padding-right: 54px;
+        min-height: 48px;
+      }
+      .token-input-wrapper input[aria-invalid="true"] {
+        border-color: #f5365c;
+        background: #fff5f5;
+      }
+      .token-toggle-btn {
+        position: absolute;
+        right: 4px;
+        min-width: 44px;
+        min-height: 44px;
+        background: transparent;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 18px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #525f7f;
+      }
+      .token-toggle-btn:hover { background: #eef2ff; }
+      .auth-help { font-size: 0.86em; color: #525f7f; line-height: 1.5; margin-bottom: 10px; }
+      .auth-error {
+        min-height: 1.3em;
+        font-size: 0.9em;
+        color: #d92d20;
+        font-weight: 600;
+        margin-bottom: 12px;
+        line-height: 1.4;
+      }
+      .auth-secondary-actions { display: flex; gap: 10px; margin-top: 12px; }
+      .auth-secondary-btn {
+        flex: 1;
+        min-height: 44px;
+        padding: 10px 12px;
+        border: 1px solid #d2d6da;
+        background: #f8f9fa;
+        color: #525f7f;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .auth-secondary-btn.danger {
+        color: #d92d20;
+        border-color: #fecaca;
+        background: #fff5f5;
       }
       .lightbox-stage {
         position: relative;
@@ -387,7 +458,31 @@
       <div class="nav-item" onclick="switchTab('read', this)">
         <span class="nav-icon">📖</span><span class="nav-text">看回憶</span>
       </div>
+      <button type="button" class="nav-item nav-item-btn auth-locked" id="authNavBtn" title="管理日記本存取密鑰">
+        <span class="nav-icon" id="authNavIcon">🔒</span><span class="nav-text" id="authNavText">密鑰</span>
+      </button>
     </div>
+
+    <!-- 存取密鑰驗證彈窗 (原生 <dialog>) -->
+    <dialog id="authModal" class="ll-dialog ll-auth-dialog" closedby="closerequest" aria-labelledby="authModalTitle">
+      <div class="auth-modal-card">
+        <h3 id="authModalTitle" style="margin-top:0; margin-bottom:14px; color:#5e72e4; text-align:center;">🔐 日記本存取驗證</h3>
+        <form id="authForm">
+          <label for="apiTokenInput">個人存取密鑰 (API Token) <span aria-hidden="true" style="color:#d92d20;">*</span></label>
+          <div class="token-input-wrapper">
+            <input type="password" id="apiTokenInput" name="api_token" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" required autofocus aria-describedby="authHelpText authErrorMsg" placeholder="請輸入 Apps Script 設定的 API_TOKEN">
+            <button type="button" id="toggleTokenVisibilityBtn" class="token-toggle-btn" aria-pressed="false" aria-label="顯示密鑰">👁️</button>
+          </div>
+          <div id="authHelpText" class="auth-help">密鑰僅儲存於此裝置瀏覽器的本機儲存空間，不會寫入公開程式碼。</div>
+          <div id="authErrorMsg" class="auth-error" role="alert" aria-live="polite"></div>
+          <button type="submit" id="authSubmitBtn" class="primary-btn">🔓 驗證並解鎖</button>
+          <div class="auth-secondary-actions">
+            <button type="button" id="authCancelBtn" class="auth-secondary-btn">暫時取消</button>
+            <button type="button" id="authClearBtn" class="auth-secondary-btn danger" style="display: none;">清除已存密鑰</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
 
     <!-- 編輯彈窗 (原生 <dialog>) -->
     <dialog id="editModal" class="ll-dialog ll-edit-dialog" closedby="any" aria-labelledby="editModalTitle">
@@ -457,15 +552,231 @@
       let speechRecognition = null;
       let isRecording = false;
 
-      // --- 核心通訊函式 ---
+      // --- 核心通訊與存取驗證 ---
+      const API_TOKEN_STORAGE_KEY = "smart_life_log_api_token";
+      let pendingAuthPromise = null;
+      let pendingAuthResolve = null;
+      let pendingAuthReject = null;
+
+      function getStoredApiToken() {
+        try {
+          return (localStorage.getItem(API_TOKEN_STORAGE_KEY) || "").trim();
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function setStoredApiToken(token) {
+        try {
+          localStorage.setItem(API_TOKEN_STORAGE_KEY, String(token || "").trim());
+        } catch (e) {}
+        updateAuthNavUI();
+      }
+
+      function clearStoredApiToken() {
+        try {
+          localStorage.removeItem(API_TOKEN_STORAGE_KEY);
+        } catch (e) {}
+        updateAuthNavUI();
+      }
+
+      function updateAuthNavUI() {
+        const btn = document.getElementById("authNavBtn");
+        const icon = document.getElementById("authNavIcon");
+        const text = document.getElementById("authNavText");
+        if (!btn || !icon || !text) return;
+
+        const hasToken = !!getStoredApiToken();
+        btn.classList.toggle("auth-unlocked", hasToken);
+        btn.classList.toggle("auth-locked", !hasToken);
+        icon.innerText = hasToken ? "🔑" : "🔒";
+        text.innerText = hasToken ? "已解鎖" : "密鑰";
+        btn.title = hasToken ? "管理或重設本機存取密鑰" : "尚未輸入存取密鑰，點擊解鎖";
+      }
+
+      function setAuthError(message) {
+        const errEl = document.getElementById("authErrorMsg");
+        const input = document.getElementById("apiTokenInput");
+        if (errEl) errEl.innerText = message || "";
+        if (input) {
+          if (message) input.setAttribute("aria-invalid", "true");
+          else input.removeAttribute("aria-invalid");
+        }
+      }
+
+      function openAuthModal(errorMessage) {
+        const dialog = document.getElementById("authModal");
+        const input = document.getElementById("apiTokenInput");
+        const clearBtn = document.getElementById("authClearBtn");
+        if (!dialog || !input) return;
+
+        const stored = getStoredApiToken();
+        if (clearBtn) clearBtn.style.display = stored ? "inline-block" : "none";
+        if (!dialog.open) {
+          input.value = stored;
+          input.type = "password";
+          const toggleBtn = document.getElementById("toggleTokenVisibilityBtn");
+          if (toggleBtn) {
+            toggleBtn.setAttribute("aria-pressed", "false");
+            toggleBtn.setAttribute("aria-label", "顯示密鑰");
+            toggleBtn.innerText = "👁️";
+          }
+        }
+        setAuthError(errorMessage || "");
+        openDialog(dialog);
+        setTimeout(() => { input.focus(); }, 30);
+      }
+
+      function resolvePendingAuth(token) {
+        if (pendingAuthResolve) {
+          const resolveFn = pendingAuthResolve;
+          pendingAuthPromise = null;
+          pendingAuthResolve = null;
+          pendingAuthReject = null;
+          resolveFn(token);
+        }
+      }
+
+      function rejectPendingAuth(reason) {
+        if (pendingAuthReject) {
+          const rejectFn = pendingAuthReject;
+          pendingAuthPromise = null;
+          pendingAuthResolve = null;
+          pendingAuthReject = null;
+          rejectFn(new Error(reason || "尚未完成密鑰驗證"));
+        }
+      }
+
+      function ensureApiToken(errorMessage) {
+        const existing = getStoredApiToken();
+        if (existing && !errorMessage) return Promise.resolve(existing);
+        if (pendingAuthPromise) return pendingAuthPromise;
+
+        pendingAuthPromise = new Promise((resolve, reject) => {
+          pendingAuthResolve = resolve;
+          pendingAuthReject = reject;
+          openAuthModal(errorMessage || "");
+        });
+        return pendingAuthPromise;
+      }
+
+      function initAuthControls() {
+        const authNavBtn = document.getElementById("authNavBtn");
+        const authModal = document.getElementById("authModal");
+        const authForm = document.getElementById("authForm");
+        const tokenInput = document.getElementById("apiTokenInput");
+        const toggleBtn = document.getElementById("toggleTokenVisibilityBtn");
+        const cancelBtn = document.getElementById("authCancelBtn");
+        const clearBtn = document.getElementById("authClearBtn");
+        const submitBtn = document.getElementById("authSubmitBtn");
+
+        if (authNavBtn) {
+          authNavBtn.addEventListener("click", function() {
+            openAuthModal("");
+          });
+        }
+
+        if (toggleBtn && tokenInput) {
+          toggleBtn.addEventListener("click", function() {
+            const isMasked = tokenInput.type === "password";
+            tokenInput.type = isMasked ? "text" : "password";
+            toggleBtn.setAttribute("aria-pressed", isMasked ? "true" : "false");
+            toggleBtn.setAttribute("aria-label", isMasked ? "隱藏密鑰" : "顯示密鑰");
+            toggleBtn.innerText = isMasked ? "🙈" : "👁️";
+          });
+        }
+
+        if (tokenInput) {
+          tokenInput.addEventListener("input", function() {
+            setAuthError("");
+          });
+        }
+
+        if (cancelBtn && authModal) {
+          cancelBtn.addEventListener("click", function() {
+            closeDialog(authModal);
+          });
+        }
+
+        if (clearBtn && authModal) {
+          clearBtn.addEventListener("click", function() {
+            clearStoredApiToken();
+            if (tokenInput) tokenInput.value = "";
+            clearBtn.style.display = "none";
+            setAuthError("已清除此裝置儲存的密鑰。");
+          });
+        }
+
+        if (authModal) {
+          authModal.addEventListener("close", function() {
+            if (pendingAuthReject && !getStoredApiToken()) {
+              rejectPendingAuth("已取消密鑰驗證");
+            }
+          });
+        }
+
+        if (authForm && tokenInput && submitBtn) {
+          authForm.addEventListener("submit", async function(e) {
+            e.preventDefault();
+            const candidate = tokenInput.value.trim();
+            if (!candidate) {
+              setAuthError("請輸入個人存取密鑰。");
+              tokenInput.focus();
+              return;
+            }
+
+            const originalText = submitBtn.innerText;
+            submitBtn.disabled = true;
+            submitBtn.innerText = "驗證中...";
+            setAuthError("");
+
+            try {
+              const response = await fetch(GAS_API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'verifyToken', token: candidate, data: {} })
+              });
+              const res = await response.json();
+              if (!res || res.success !== true) {
+                setAuthError((res && res.message) ? res.message : "密鑰驗證失敗，請重新確認。");
+                tokenInput.focus();
+                return;
+              }
+
+              setStoredApiToken(candidate);
+              await closeDialog(authModal);
+              resolvePendingAuth(candidate);
+            } catch (err) {
+              setAuthError("連線驗證失敗，請檢查網路後重試。");
+            } finally {
+              submitBtn.disabled = false;
+              submitBtn.innerText = originalText;
+            }
+          });
+        }
+      }
+
       async function apiCall(actionName, payloadData = {}) {
+        const token = await ensureApiToken();
         try {
           const response = await fetch(GAS_API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: actionName, data: payloadData })
+            body: JSON.stringify({ action: actionName, token: token, data: payloadData })
           });
-          return await response.json();
+          const result = await response.json();
+          if (result && result.code === 403) {
+            clearStoredApiToken();
+            const msg = result.message || "未授權：API 密鑰無效，請重新輸入。";
+            openAuthModal(msg);
+            throw new Error(msg);
+          }
+          if (result && result.code === 503) {
+            const msg = result.message || "伺服器尚未設定 API_TOKEN。";
+            openAuthModal(msg);
+            throw new Error(msg);
+          }
+          return result;
         } catch (error) {
           console.error("API 請求失敗:", error);
           throw error;
@@ -906,6 +1217,10 @@
       function loadOnThisDay() {
         const container = document.getElementById("onThisDayContainer");
         apiCall('getOnThisDay').then(r => {
+          if (!r || r.success === false) {
+            container.style.display = "none";
+            return;
+          }
           const items = r.data || [];
           if (items && items.length > 0) {
             let html = `
@@ -966,7 +1281,10 @@
         }
 
         apiCall('getRecentDiaries', { offset: currentOffset, limit: LOAD_LIMIT }).then(r => {
-           const data = r.data || r; 
+           if (!r || r.success === false) {
+             throw new Error((r && r.message) || "讀取失敗");
+           }
+           const data = Array.isArray(r.data) ? r.data : []; 
            if (!isLoadMore) container.replaceChildren();
 
            if (data && data.length > 0) {
@@ -1014,11 +1332,14 @@
         document.getElementById("diaryContainer").innerHTML = '<div style="text-align:center; padding:40px; color:rgba(255,255,255,0.7);">🔍 搜尋中...</div>';
         
         apiCall('searchLogs', { keyword: keyword, searchDate: date }).then(r => {
-           const data = r.data || r;
-           allLoadedDiaries = data || [];
+           if (!r || r.success === false) {
+             throw new Error((r && r.message) || "搜尋失敗");
+           }
+           const data = Array.isArray(r.data) ? r.data : [];
+           allLoadedDiaries = data;
            renderDiaries(data, false);
         }).catch(e => {
-           document.getElementById("diaryContainer").innerHTML = '<div style="text-align:center; color:white;">❌ 搜尋失敗</div>';
+           document.getElementById("diaryContainer").innerHTML = `<div style="text-align:center; color:white;">❌ ${escapeHtml((e && e.message) || "搜尋失敗")}</div>`;
         });
       }
 
@@ -1781,7 +2102,12 @@
       // --- 頁面初始化 ---
       window.addEventListener('DOMContentLoaded', function() {
         initLifeLogDialogs();
+        initAuthControls();
+        updateAuthNavUI();
         loadDraft();
+        if (!getStoredApiToken()) {
+          openAuthModal("");
+        }
       });
     </script>
   </body>

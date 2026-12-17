@@ -1,22 +1,96 @@
 /**
- * 處理 GET 請求 (可用來測試 API 是否存活，或讀取資料)
+ * 處理 GET 請求 (僅供健康檢查，不讀取任何日記資料)
  */
 function doGet(e) {
   // 快取 Web App 網址供背景排程使用
   const url = ScriptApp.getService().getUrl();
   PropertiesService.getScriptProperties().setProperty("WEB_APP_URL", url);
 
-  // 如果有帶 action 參數，就當作 API 處理；否則回傳簡單的狀態訊息
-  if (e.parameter.action === 'getRecentDiaries') {
-    const offset = parseInt(e.parameter.offset) || 0;
-    const limit = parseInt(e.parameter.limit) || 20;
-    const data = getRecentDiaries(offset, limit);
-    return ContentService.createTextOutput(JSON.stringify({ success: true, data: data }))
-                         .setMimeType(ContentService.MimeType.JSON);
+  return ContentService.createTextOutput(JSON.stringify({
+    status: "Diary API is running",
+    authRequired: true
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * 固定時間字串比對，降低時序側錄風險
+ */
+function _constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  if (a.length === 0 || b.length === 0) return false;
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
   }
-  
-  return ContentService.createTextOutput(JSON.stringify({ status: "Diary API is running" }))
-                       .setMimeType(ContentService.MimeType.JSON);
+  return diff === 0;
+}
+
+/**
+ * 驗證請求帶入的 API Token（未設定伺服器密鑰時 fail-closed 拒絕存取）
+ */
+function _verifyApiToken(providedToken) {
+  const expected = String(
+    PropertiesService.getScriptProperties().getProperty("API_TOKEN") || ""
+  ).trim();
+
+  if (!expected) {
+    return {
+      ok: false,
+      code: 503,
+      message: "伺服器尚未設定 API_TOKEN，請先至 Apps Script「專案設定 → 指令碼屬性」新增 API_TOKEN（或執行一次 setupApiToken 函式自動產生）"
+    };
+  }
+
+  if (typeof providedToken !== "string" || !_constantTimeEqual(providedToken.trim(), expected)) {
+    return {
+      ok: false,
+      code: 403,
+      message: "未授權：API 密鑰無效或缺失"
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * 初次啟用時在 Apps Script 編輯器手動執行一次，自動產生高強度 API_TOKEN
+ * （若已存在則不覆寫，避免誤鎖現有裝置）
+ */
+function setupApiToken() {
+  const props = PropertiesService.getScriptProperties();
+  const existing = String(props.getProperty("API_TOKEN") || "").trim();
+  if (existing) {
+    console.log("⚠️ 已存在 API_TOKEN，未進行覆寫。若需輪替請先至「專案設定 → 指令碼屬性」手動移除舊值後再執行。");
+    return;
+  }
+  const seed = Utilities.getUuid() + ":" + Utilities.getUuid() + ":" + Date.now();
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed);
+  const token = Utilities.base64EncodeWebSafe(digest).replace(/=+$/, "");
+  props.setProperty("API_TOKEN", token);
+  console.log("✅ 已產生並儲存新的 API_TOKEN（請妥善複製保存，勿寫入公開程式碼）：");
+  console.log(token);
+}
+
+/**
+ * 從 Drive 連結字串中擷取所有檔案 ID（去重）
+ */
+function _extractDriveFileIds(urlText) {
+  const raw = String(urlText || "");
+  if (!raw) return [];
+  const ids = [];
+  const seen = new Set();
+  const matches = raw.matchAll(/\/d\/([a-zA-Z0-9_-]+)|id=([a-zA-Z0-9_-]+)/g);
+  for (const m of matches) {
+    const fileId = m[1] || m[2];
+    if (fileId && !seen.has(fileId)) {
+      seen.add(fileId);
+      ids.push(fileId);
+    }
+  }
+  return ids;
 }
 
 /**
@@ -27,14 +101,32 @@ function doPost(e) {
   try {
     payload = JSON.parse(e.postData.contents);
   } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({ success: false, message: "無效的 JSON 格式" }))
+    return ContentService.createTextOutput(JSON.stringify({ success: false, code: 400, message: "無效的 JSON 格式" }))
                          .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (!payload || typeof payload !== "object") {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, code: 400, message: "無效的請求格式" }))
+                         .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  const auth = _verifyApiToken(payload.token);
+  if (!auth.ok) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      code: auth.code,
+      message: auth.message
+    })).setMimeType(ContentService.MimeType.JSON);
   }
 
   let result = {};
   
   // 路由機制：根據前端傳來的 action 決定要做什麼
   switch (payload.action) {
+    case 'verifyToken':
+      result = { success: true, message: "密鑰驗證成功" };
+      break;
+
     // 👇 修改：讀取最新日記，支援接收 offset 與 limit 分頁參數
     case 'getRecentDiaries':
       const offset = (payload.data && payload.data.offset) ? payload.data.offset : 0;
@@ -927,32 +1019,33 @@ function updateLog(idOrData, newContent, newTags, filePayload) {
         sheet.getRange(i + 1, 6).setValue(tags);    // Tags
 
         const currentImageUrls = String(sheetData[i][4] || "").trim(); // 第 4 欄是 Media_Links
+        const allowedFileIds = new Set(_extractDriveFileIds(currentImageUrls));
 
-        // 2. 處理刪除舊圖 (精準單張刪除 或 整篇清空)
+        // 2. 處理刪除舊圖 (僅允許刪除原本屬於該篇日記的檔案 ID，防止任意刪檔)
         if (data.deleteFileIds && Array.isArray(data.deleteFileIds) && data.deleteFileIds.length > 0) {
           data.deleteFileIds.forEach(oldId => {
-            if (oldId) {
-              try {
-                DriveApp.getFileById(oldId).setTrashed(true);
-                console.log("✅ 成功將指定舊照片移至垃圾桶：" + oldId);
-              } catch (err) {
-                console.log("⚠️ 移動指定照片至垃圾桶失敗: " + err.message);
-              }
+            const cleanId = String(oldId || "").trim();
+            if (!cleanId) return;
+            if (!allowedFileIds.has(cleanId)) {
+              console.log("⚠️ 拒絕刪除不屬於該篇日記的檔案 ID: " + cleanId);
+              return;
+            }
+            try {
+              DriveApp.getFileById(cleanId).setTrashed(true);
+              console.log("✅ 成功將指定舊照片移至垃圾桶：" + cleanId);
+            } catch (err) {
+              console.log("⚠️ 移動指定照片至垃圾桶失敗: " + err.message);
             }
           });
         } else if (deleteImage && currentImageUrls) {
-          const matches = currentImageUrls.matchAll(/\/d\/([a-zA-Z0-9_-]+)|id=([a-zA-Z0-9_-]+)/g);
-          for (const m of matches) {
-            const oldFileId = m[1] || m[2];
-            if (oldFileId) {
-              try {
-                DriveApp.getFileById(oldFileId).setTrashed(true);
-                console.log("✅ 成功將全部舊照片移至垃圾桶：" + oldFileId);
-              } catch (err) {
-                console.log("⚠️ 移動全部照片至垃圾桶失敗: " + err.message);
-              }
+          allowedFileIds.forEach(oldFileId => {
+            try {
+              DriveApp.getFileById(oldFileId).setTrashed(true);
+              console.log("✅ 成功將全部舊照片移至垃圾桶：" + oldFileId);
+            } catch (err) {
+              console.log("⚠️ 移動全部照片至垃圾桶失敗: " + err.message);
             }
-          }
+          });
         }
 
         // 3. 處理新上傳圖片 (支援多張)
