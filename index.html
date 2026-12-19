@@ -326,6 +326,49 @@
       .search-secondary-btn { flex: 1; background: #f4f5f7; color: #525f7f; border: 1px solid #d2d6da; border-radius: 10px; padding: 12px; font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 4px; }
       .search-secondary-btn:hover { background: #e9ecef; color: #324cdd; }
 
+      /* --- ✨ 新增：AI 產生 Hashtag 按鈕與批次補標視窗 --- */
+      .tags-label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+      .ai-tag-btn {
+        background: linear-gradient(135deg, #eef2ff 0%, #f3e8ff 100%);
+        color: #5e72e4;
+        border: 1px solid #c7d2fe;
+        border-radius: 18px;
+        min-height: 36px;
+        padding: 6px 12px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .ai-tag-btn:hover:not(:disabled) {
+        background: linear-gradient(135deg, #5e72e4 0%, #825ee4 100%);
+        color: white;
+        border-color: #5e72e4;
+        transform: translateY(-1px);
+      }
+      .ai-tag-btn:focus-visible { outline: 3px solid #5e72e4; outline-offset: 2px; }
+      .ai-tag-btn:disabled { opacity: 0.65; cursor: wait; }
+      .ai-tag-feedback { font-size: 0.86em; color: #5e72e4; min-height: 1.2em; margin-top: -12px; margin-bottom: 12px; line-height: 1.4; }
+      .ai-tag-feedback.is-error { color: #d92d20; }
+      .batch-tag-card { text-align: left; }
+      .batch-tag-desc { font-size: 0.92em; color: #525f7f; line-height: 1.6; margin: 0 0 14px; }
+      .batch-stat-box { background: #f4f7fe; border: 1px solid #e0e7ff; border-radius: 12px; padding: 12px 14px; font-size: 0.95em; color: #32325d; margin-bottom: 14px; line-height: 1.5; }
+      progress.batch-progress { width: 100%; height: 12px; accent-color: #5e72e4; display: block; margin-bottom: 6px; }
+      .batch-progress-text { font-size: 0.85em; color: #8898aa; margin-bottom: 12px; }
+      .batch-log-list { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }
+      .batch-log-item { background: #f8f9fe; border: 1px solid #e9ecef; border-radius: 10px; padding: 8px 10px; font-size: 0.86em; color: #525f7f; line-height: 1.45; }
+      .batch-log-date { font-weight: 700; color: #5e72e4; margin-right: 6px; }
+      .batch-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+      .batch-actions button { flex: 1; min-width: 110px; padding: 12px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
+      .batch-actions button:focus-visible { outline: 3px solid #5e72e4; outline-offset: 2px; }
+      .batch-btn-secondary { border: 1px solid #d2d6da; background: white; color: #525f7f; }
+      .batch-btn-primary { border: none; background: linear-gradient(135deg, #5e72e4 0%, #825ee4 100%); color: white; }
+      .batch-btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+      .batch-btn-stop { border: 1px solid #f5365c; background: #fff5f7; color: #f5365c; }
+
     </style>
   </head>
   <body>
@@ -341,17 +384,21 @@
         </div>
 
         <form id="diaryForm" onsubmit="handleFormSubmit(this)">
-          <label>日期 (若要補寫請選擇)</label>
+          <label for="writeDate">日期 (若要補寫請選擇)</label>
           <input type="date" name="customDate" id="writeDate" onchange="saveDraft()">
 
-          <label>發生了什麼事？</label>
+          <label for="writeContent">發生了什麼事？</label>
           <div class="textarea-wrapper">
             <textarea name="content" id="writeContent" placeholder="寫下今天的快樂碎片與日常感觸..." required oninput="saveDraft()"></textarea>
             <button type="button" id="voiceBtn" class="voice-btn" onclick="toggleVoiceInput()" title="語音輸入 (支援中文台灣)">🎙️</button>
           </div>
 
-          <label>標籤</label>
-          <input type="text" name="tags" id="writeTags" placeholder="#心情 #單車 #靈感" oninput="saveDraft()">
+          <div class="tags-label-row">
+            <label for="writeTags" style="margin-bottom:0;">標籤</label>
+            <button type="button" id="aiTagWriteBtn" class="ai-tag-btn" onclick="handleGenerateWriteTags()">✨ AI 產生標籤</button>
+          </div>
+          <input type="text" name="tags" id="writeTags" placeholder="#心情 #單車 #靈感（留空存檔時由 AI 自動補上）" aria-describedby="writeTagFeedback" oninput="saveDraft()">
+          <div id="writeTagFeedback" class="ai-tag-feedback" role="status" aria-live="polite"></div>
           
           <!-- 常用標籤膠囊 -->
           <div class="tag-chips-wrapper">
@@ -400,7 +447,8 @@
           
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; flex-wrap:wrap; gap:8px;">
             <button onclick="resetSearch()" style="background:none; border:none; color:#8898aa; cursor:pointer; font-size:14px; padding:0;">↺ 清除過濾 / 顯示最新</button>
-            <div style="display:flex; gap:8px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" id="openBatchTagBtn" onclick="openBatchTagModal()" class="export-btn" title="掃描過去沒有標籤的日記並由 Gemini 自動補上">🏷️ AI 補標舊日記</button>
               <button type="button" onclick="exportDiaries('markdown')" class="export-btn" title="匯出 Markdown 格式檔案">📥 匯出 Markdown</button>
               <button type="button" onclick="exportDiaries('json')" class="export-btn" title="匯出完整 JSON 結構檔">📥 匯出 JSON</button>
             </div>
@@ -503,6 +551,27 @@
         <div style="display:flex; gap:15px; margin-top:15px;">
           <button type="button" onclick="closeEditModal()" style="flex:1; padding:12px; border:1px solid #ddd; background:white; border-radius:10px; color:#555;">取消</button>
           <button type="button" onclick="saveEdit()" style="flex:1; padding:12px; background:#5e72e4; color:white; border:none; border-radius:10px; font-weight:bold;">儲存修改</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- ✨ AI 批次補上歷史 Hashtag 彈窗 (原生 <dialog>) -->
+    <dialog id="batchTagModal" class="ll-dialog ll-edit-dialog" closedby="closerequest" aria-labelledby="batchTagModalTitle">
+      <div class="edit-modal-card batch-tag-card">
+        <h3 id="batchTagModalTitle" style="margin-top:0; margin-bottom:12px; color:#5e72e4; text-align:center;">🏷️ AI 批次補上歷史 Hashtag</h3>
+        <p class="batch-tag-desc">
+          僅會處理「標籤欄空白且內文至少 5 字」的舊日記，<strong>不會覆蓋</strong>已有的標籤；每篇由 Gemini 依內容自動發想 3～5 個具體繁中標籤。
+        </p>
+        <div id="batchTagSummary" class="batch-stat-box" role="status" aria-live="polite">正在掃描待補標的歷史日記...</div>
+        <div id="batchTagProgressWrap" style="display:none;">
+          <progress id="batchTagProgress" class="batch-progress" value="0" max="100"></progress>
+          <div id="batchTagProgressText" class="batch-progress-text">0 / 0</div>
+        </div>
+        <ul id="batchTagRecentList" class="batch-log-list"></ul>
+        <div class="batch-actions">
+          <button type="button" id="batchTagCloseBtn" class="batch-btn-secondary" onclick="closeBatchTagModal()">關閉</button>
+          <button type="button" id="batchTagStopBtn" class="batch-btn-stop" style="display:none;" onclick="stopBatchTagging()">⏹️ 暫停</button>
+          <button type="button" id="batchTagStartBtn" class="batch-btn-primary" onclick="startBatchTagging()" disabled>✨ 開始自動補標</button>
         </div>
       </div>
     </dialog>
@@ -998,6 +1067,78 @@
         document.getElementById("writeTags").value = "";
         document.getElementById("writeDate").value = "";
         document.getElementById("draftBanner").style.display = "none";
+        setWriteTagFeedback("", false);
+      }
+
+      function setWriteTagFeedback(message, isError) {
+        const el = document.getElementById("writeTagFeedback");
+        if (!el) return;
+        el.textContent = message || "";
+        el.classList.toggle("is-error", !!isError);
+      }
+
+      function mergeTagStrings(existingStr, newTags) {
+        const merged = [];
+        const seen = new Set();
+        const punctRe = /[，。、！？!?,.;:：；"'「」『』()（）\[\]【】/\\|]+/g;
+
+        const addToken = function(raw) {
+          let t = String(raw || "").trim();
+          if (!t) return;
+          t = t.replace(/^#+/, "").replace(/\s+/g, "").replace(punctRe, "").replace(/^#+|#+$/g, "").replace(/#+/g, "");
+          if (!t || t.length > 16) return;
+          const key = t.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push("#" + t);
+          }
+        };
+
+        const existingRaw = String(existingStr || "").trim();
+        if (existingRaw) {
+          existingRaw.split(/[\s,]+/).forEach(addToken);
+        }
+
+        const list = Array.isArray(newTags) ? newTags : String(newTags || "").split(/[\s,，、;；]+/);
+        list.forEach(addToken);
+        return merged.join(" ");
+      }
+
+      async function handleGenerateWriteTags() {
+        const contentEl = document.getElementById("writeContent");
+        const tagsEl = document.getElementById("writeTags");
+        const btn = document.getElementById("aiTagWriteBtn");
+        if (!contentEl || !tagsEl || !btn) return;
+
+        const content = contentEl.value.trim();
+        if (content.length < 5) {
+          setWriteTagFeedback("請先輸入至少 5 個字的日記內容，再讓 AI 分析標籤。", true);
+          contentEl.focus();
+          return;
+        }
+
+        const originalText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "✨ AI 分析中...";
+        setWriteTagFeedback("正在透過 Gemini 分析日記內容...", false);
+
+        try {
+          const existingTags = tagsEl.value.trim();
+          const res = await apiCall('generateTags', { content: content, existingTags: existingTags });
+          if (!res || res.success !== true) {
+            throw new Error((res && res.message) ? res.message : "AI 產生標籤失敗");
+          }
+
+          const generated = Array.isArray(res.tags) ? res.tags : [];
+          tagsEl.value = res.mergedText ? res.mergedText : mergeTagStrings(existingTags, generated);
+          saveDraft();
+          setWriteTagFeedback(`✨ 已產生 ${generated.length} 個建議標籤，可自由增刪微調。`, false);
+        } catch (err) {
+          setWriteTagFeedback("⚠️ " + (err && err.message ? err.message : "無法連線至 Gemini API"), true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = originalText;
+        }
       }
 
       // --- ✨ 常用標籤膠囊點選 ---
@@ -1116,7 +1257,7 @@
           }
 
           btn.innerText = "寫入回憶與 AI 分析中...";
-          status.innerText = "正在儲存回憶至雲端，並生成 AI 生活評語...";
+          status.innerText = "正在儲存回憶至雲端，並進行 AI 評語與標籤分析...";
 
           var payload = {
             customDate: form.customDate.value,
@@ -2097,6 +2238,220 @@
 
       function scrollToTop() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      // --- ✨ AI 批次補標歷史日記 ---
+      let batchTagRunning = false;
+      let batchTagStopRequested = false;
+      let batchTagInitialTotal = 0;
+      let batchTagCompletedTotal = 0;
+      let batchTagUpdatedTotal = 0;
+
+      function updateBatchTagProgressUI(processed, total, noteText) {
+        const wrap = document.getElementById("batchTagProgressWrap");
+        const bar = document.getElementById("batchTagProgress");
+        const text = document.getElementById("batchTagProgressText");
+        if (!wrap || !bar || !text) return;
+
+        wrap.style.display = "block";
+        const safeMax = Math.max(1, total);
+        bar.max = safeMax;
+        bar.value = Math.min(safeMax, Math.max(0, processed));
+        text.textContent = noteText || `${processed} / ${total}`;
+      }
+
+      function appendBatchRecentItems(items) {
+        const listEl = document.getElementById("batchTagRecentList");
+        if (!listEl || !Array.isArray(items) || items.length === 0) return;
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          const li = document.createElement("li");
+          li.className = "batch-log-item";
+          const dateSpan = document.createElement("span");
+          dateSpan.className = "batch-log-date";
+          dateSpan.textContent = item.dateStr || "歷史日記";
+          const tagsSpan = document.createElement("span");
+          tagsSpan.textContent = item.tags || "";
+          li.appendChild(dateSpan);
+          li.appendChild(tagsSpan);
+          listEl.insertBefore(li, listEl.firstChild);
+        }
+
+        while (listEl.children.length > 6) {
+          listEl.removeChild(listEl.lastChild);
+        }
+      }
+
+      async function openBatchTagModal() {
+        const modal = document.getElementById("batchTagModal");
+        const summary = document.getElementById("batchTagSummary");
+        const progressWrap = document.getElementById("batchTagProgressWrap");
+        const recentList = document.getElementById("batchTagRecentList");
+        const startBtn = document.getElementById("batchTagStartBtn");
+        const stopBtn = document.getElementById("batchTagStopBtn");
+        if (!modal || !summary || !startBtn || !stopBtn) return;
+
+        if (!batchTagRunning) {
+          batchTagStopRequested = false;
+          batchTagInitialTotal = 0;
+          batchTagCompletedTotal = 0;
+          batchTagUpdatedTotal = 0;
+          progressWrap.style.display = "none";
+          recentList.replaceChildren();
+          stopBtn.style.display = "none";
+          startBtn.style.display = "inline-block";
+          startBtn.disabled = true;
+          startBtn.textContent = "✨ 開始自動補標";
+          summary.textContent = "正在掃描待補標的歷史日記...";
+        }
+
+        openDialog(modal);
+        if (batchTagRunning) return;
+
+        try {
+          const res = await apiCall('getMissingTagsStats');
+          if (!res || res.success !== true) {
+            throw new Error((res && res.message) ? res.message : "掃描失敗");
+          }
+
+          const total = parseInt(res.totalMissing, 10) || 0;
+          batchTagInitialTotal = total;
+
+          if (total === 0) {
+            summary.textContent = "🎉 所有具內文的歷史日記都已經有標籤囉！";
+            startBtn.disabled = true;
+          } else {
+            summary.textContent = `共掃描到 ${total} 篇尚未有標籤的歷史日記。點擊下方按鈕即可分批由 Gemini 自動補上。`;
+            startBtn.disabled = false;
+          }
+        } catch (err) {
+          summary.textContent = "⚠️ " + (err && err.message ? err.message : "掃描失敗，請稍後重試。");
+          startBtn.disabled = true;
+        }
+      }
+
+      function stopBatchTagging() {
+        batchTagStopRequested = true;
+        const stopBtn = document.getElementById("batchTagStopBtn");
+        if (stopBtn) {
+          stopBtn.disabled = true;
+          stopBtn.textContent = "正在安全暫停...";
+        }
+      }
+
+      async function closeBatchTagModal() {
+        if (batchTagRunning) {
+          stopBatchTagging();
+        }
+        await closeDialog(document.getElementById("batchTagModal"));
+      }
+
+      async function startBatchTagging() {
+        if (batchTagRunning) return;
+        const summary = document.getElementById("batchTagSummary");
+        const startBtn = document.getElementById("batchTagStartBtn");
+        const stopBtn = document.getElementById("batchTagStopBtn");
+        if (!summary || !startBtn || !stopBtn) return;
+
+        batchTagRunning = true;
+        batchTagStopRequested = false;
+        startBtn.style.display = "none";
+        stopBtn.style.display = "inline-block";
+        stopBtn.disabled = false;
+        stopBtn.textContent = "⏹️ 暫停";
+
+        let rateRetryCount = 0;
+        let remaining = batchTagInitialTotal;
+
+        try {
+          if (batchTagInitialTotal <= 0) {
+            const check = await apiCall('getMissingTagsStats');
+            if (!check || check.success !== true) {
+              throw new Error((check && check.message) ? check.message : "無法取得待補筆數");
+            }
+            batchTagInitialTotal = parseInt(check.totalMissing, 10) || 0;
+            remaining = batchTagInitialTotal;
+          }
+
+          if (batchTagInitialTotal === 0) {
+            summary.textContent = "🎉 所有具內文的歷史日記都已經有標籤囉！";
+            return;
+          }
+
+          updateBatchTagProgressUI(0, batchTagInitialTotal, `已處理 0 / ${batchTagInitialTotal} 篇`);
+          summary.textContent = "正在分批呼叫 Gemini 產生 Hashtag，請保持此視窗開啟...";
+
+          while (!batchTagStopRequested) {
+            const res = await apiCall('batchGenerateMissingTags', { batchSize: 15, chunkSize: 5 });
+            if (!res) throw new Error("後端未回傳有效結果");
+
+            const processed = parseInt(res.processedCount, 10) || 0;
+            const updated = parseInt(res.updatedCount, 10) || 0;
+            remaining = (typeof res.remainingCount === "number") ? res.remainingCount : remaining;
+
+            batchTagCompletedTotal += processed;
+            batchTagUpdatedTotal += updated;
+            appendBatchRecentItems(res.updatedItems || []);
+
+            const totalSpan = Math.max(batchTagInitialTotal, batchTagCompletedTotal + remaining);
+            updateBatchTagProgressUI(
+              batchTagCompletedTotal,
+              totalSpan,
+              `已處理 ${batchTagCompletedTotal} / ${totalSpan} 篇（成功補標 ${batchTagUpdatedTotal} 篇，尚餘 ${remaining} 篇）`
+            );
+
+            if (res.rateLimited) {
+              rateRetryCount++;
+              if (rateRetryCount <= 2 && !batchTagStopRequested) {
+                summary.textContent = `⏳ 觸發 API 頻率限制，等待 5 秒後自動重試（第 ${rateRetryCount}/2 次）...`;
+                await new Promise(function(resolve) { setTimeout(resolve, 5000); });
+                continue;
+              }
+              summary.textContent = `⚠️ 已先補標 ${batchTagUpdatedTotal} 篇；目前 API 請求較頻繁，尚餘 ${remaining} 篇，請稍後再繼續。`;
+              break;
+            }
+
+            rateRetryCount = 0;
+
+            if (!res.success) {
+              summary.textContent = `⚠️ ${res.message || "批次補標中斷"}`;
+              break;
+            }
+
+            if (remaining <= 0 || processed === 0) {
+              summary.textContent = `🎉 補標完成！共成功補標 ${batchTagUpdatedTotal} 篇歷史日記。`;
+              break;
+            }
+
+            summary.textContent = `已完成 ${batchTagUpdatedTotal} 篇補標，繼續處理剩餘 ${remaining} 篇...`;
+          }
+
+          if (batchTagStopRequested && remaining > 0) {
+            summary.textContent = `⏸️ 已暫停！本次已成功補標 ${batchTagUpdatedTotal} 篇，尚餘 ${remaining} 篇，隨時可再次開啟繼續。`;
+          }
+        } catch (err) {
+          summary.textContent = "⚠️ " + (err && err.message ? err.message : "批次補標發生錯誤");
+        } finally {
+          batchTagRunning = false;
+          stopBtn.style.display = "none";
+          startBtn.style.display = "inline-block";
+          if (remaining > 0) {
+            startBtn.disabled = false;
+            startBtn.textContent = "✨ 繼續補標";
+          } else {
+            startBtn.disabled = true;
+            startBtn.textContent = "✅ 已完成";
+          }
+
+          if (batchTagUpdatedTotal > 0) {
+            const k = document.getElementById("searchKeyword").value.trim();
+            const d = document.getElementById("searchDate").value.trim();
+            if (!k && !d && !isRoamingMode) {
+              loadDiaries();
+            }
+          }
+        }
       }
 
       // --- 頁面初始化 ---

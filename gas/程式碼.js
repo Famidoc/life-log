@@ -173,6 +173,21 @@ function doPost(e) {
     case 'sortLogs':
       result = sortLogsByDate();
       break;
+
+    case 'generateTags':
+      result = generateAITags(
+        payload.data ? payload.data.content : "",
+        payload.data ? payload.data.existingTags : ""
+      );
+      break;
+
+    case 'getMissingTagsStats':
+      result = batchGenerateMissingTags({ dryRun: true });
+      break;
+
+    case 'batchGenerateMissingTags':
+      result = batchGenerateMissingTags(payload.data || {});
+      break;
       
     default:
       result = { success: false, message: "找不到對應的 API 動作：" + payload.action };
@@ -299,19 +314,31 @@ function saveDiaryV8(payload) {
       }
     }
 
-    // --- 4. 生成 AI 溫暖生活評語 (Gemini 2.5 Flash) ---
+    // --- 4. 生成 AI 溫暖生活評語與自動 Hashtag (Gemini 3.5 Flash-Lite) ---
+    let finalTags = String(tags || "").trim();
     let aiSummary = "";
-    if (payload.skipAI !== true) {
+    let autoTagged = false;
+
+    if (payload.skipAI !== true && content.trim().length >= 5) {
       try {
-        aiSummary = generateAISummary(content);
+        if (!finalTags) {
+          const analysis = generateAIAnalysis(content);
+          aiSummary = analysis.summary || "";
+          if (analysis.tags && analysis.tags.length > 0) {
+            finalTags = analysis.tags.join(" ");
+            autoTagged = true;
+          }
+        } else {
+          aiSummary = generateAISummary(content);
+        }
       } catch (aiErr) {
-        console.log("AI Summary 生成略過: " + aiErr.message);
+        console.log("AI 分析略過: " + aiErr.message);
       }
     }
 
-    // 寫入試算表 (第 5 欄多圖網址以換行分隔，第 7 欄為 AI 評語)
+    // 寫入試算表 (第 5 欄多圖網址以換行分隔，第 6 欄為標籤，第 7 欄為 AI 評語)
     const mediaLinks = uploadedUrls.join("\n");
-    sheet.appendRow([id, dateStr, timeStr, content, mediaLinks, tags, aiSummary, ""]);
+    sheet.appendRow([id, dateStr, timeStr, content, mediaLinks, finalTags, aiSummary, ""]);
     _formatLastRow(sheet);
 
     // 補寫舊日期時自動依日期排序 (批次匯入可傳入 skipSort: true 最後統一排序)
@@ -327,6 +354,9 @@ function saveDiaryV8(payload) {
     if (uploadedCount > 0) {
       msg = "✅ 完美！成功儲存日記與 " + uploadedCount + " 張照片。";
     }
+    if (autoTagged && finalTags) {
+      msg += "\n🏷️ AI 標籤：" + finalTags;
+    }
     if (aiSummary) {
       msg += "\n🤖 AI 筆記：「" + aiSummary + "」";
     }
@@ -336,6 +366,8 @@ function saveDiaryV8(payload) {
       message: msg,
       data: {
         id: id,
+        tags: finalTags,
+        auto_tagged: autoTagged,
         ai_summary: aiSummary,
         uploadedCount: uploadedCount,
         expectedCount: files.length
@@ -451,31 +483,69 @@ function _normalizeSortTimeKey(val) {
 }
 
 /**
+ * Gemini 模型設定
+ * gemini-2.5-flash 已棄用，自 2026/12/01 起自動轉導至 gemini-3.5-flash-lite
+ */
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash"
+];
+
+/**
  * 取得 Gemini API Key (優先讀取 ScriptProperties)
  */
 function getGeminiApiKey() {
   const props = PropertiesService.getScriptProperties();
-  return props.getProperty("GEMINI_API_KEY") || "";
+  return String(props.getProperty("GEMINI_API_KEY") || "").trim();
 }
 
 /**
- * 呼叫 Gemini 2.5 Flash 產生生活日記評語
+ * 取得 Gemini 模型候選清單（支援 ScriptProperties GEMINI_MODEL 覆寫 + 自動 fallback 去重）
  */
-function generateAISummary(content) {
-  if (!content || content.trim().length < 5) return "";
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) return "";
+function getGeminiModelCandidates() {
+  const props = PropertiesService.getScriptProperties();
+  const configured = String(props.getProperty("GEMINI_MODEL") || "").trim();
+  const list = configured ? [configured].concat(GEMINI_FALLBACK_MODELS) : GEMINI_FALLBACK_MODELS.slice();
+  const result = [];
+  const seen = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const m = String(list[i] || "").trim();
+    if (m && !seen.has(m)) {
+      seen.add(m);
+      result.push(m);
+    }
+  }
+  return result.length > 0 ? result : [DEFAULT_GEMINI_MODEL];
+}
 
-  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
-  const prompt = "你是寫日記使用者的貼心好友與生活陪伴者。請閱讀以下使用者的日記內容，用繁體中文寫出一句 15~35 字、溫暖有同理心、富有生活哲思或鼓勵意味的簡短生活評語（請勿加上任何前綴、引號或括號，直接輸出這句話）：\n\n" + content;
+/**
+ * 共用 Gemini Structured Output (JSON) 呼叫層
+ */
+function _callGeminiJson(prompt, responseSchema, config) {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: "NO_API_KEY",
+      message: "尚未在 Apps Script 指令碼屬性設定 GEMINI_API_KEY"
+    };
+  }
+
+  const cfg = config || {};
+  const temperature = (typeof cfg.temperature === "number") ? cfg.temperature : 0.5;
+  const maxOutputTokens = (typeof cfg.maxOutputTokens === "number") ? cfg.maxOutputTokens : 512;
 
   const payload = {
     contents: [{
       parts: [{ text: prompt }]
     }],
     generationConfig: {
-      temperature: 0.7,
-      maxOutputTokens: 80
+      temperature: temperature,
+      maxOutputTokens: maxOutputTokens,
+      responseMimeType: "application/json",
+      responseSchema: responseSchema
     }
   };
 
@@ -486,18 +556,515 @@ function generateAISummary(content) {
     muteHttpExceptions: true
   };
 
-  try {
-    const response = UrlFetchApp.fetch(url, options);
-    if (response.getResponseCode() === 200) {
-      const json = JSON.parse(response.getContentText());
-      if (json.candidates && json.candidates.length > 0 && json.candidates[0].content && json.candidates[0].content.parts.length > 0) {
-        return json.candidates[0].content.parts[0].text.trim().replace(/^[\"「『]|[\"」』]$/g, "");
+  const candidates = getGeminiModelCandidates();
+  let lastError = { ok: false, message: "Gemini API 呼叫失敗" };
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(apiKey);
+
+    try {
+      const response = UrlFetchApp.fetch(url, options);
+      const status = response.getResponseCode();
+      const rawText = response.getContentText() || "";
+
+      if (status === 200) {
+        const json = JSON.parse(rawText);
+        const parts = (json && json.candidates && json.candidates[0] &&
+          json.candidates[0].content && Array.isArray(json.candidates[0].content.parts))
+          ? json.candidates[0].content.parts
+          : [];
+
+        let outputText = "";
+        for (let p = 0; p < parts.length; p++) {
+          const part = parts[p];
+          if (part && part.thought === true) continue;
+          if (typeof part.text === "string") outputText += part.text;
+        }
+
+        const cleaned = outputText
+          .trim()
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+
+        if (!cleaned) {
+          lastError = {
+            ok: false,
+            status: status,
+            model: model,
+            message: "Gemini 回傳內容為空"
+          };
+          console.log("Gemini (" + model + ") 回傳空內容");
+          continue;
+        }
+
+        try {
+          const parsed = JSON.parse(cleaned);
+          return { ok: true, data: parsed, model: model };
+        } catch (parseErr) {
+          lastError = {
+            ok: false,
+            status: status,
+            model: model,
+            message: "Gemini 回傳 JSON 解析失敗: " + parseErr.message
+          };
+          console.log("Gemini (" + model + ") JSON 解析失敗: " + cleaned.slice(0, 200));
+          return lastError;
+        }
+      }
+
+      let apiMsg = "";
+      try {
+        const errJson = JSON.parse(rawText);
+        apiMsg = (errJson && errJson.error && errJson.error.message) ? String(errJson.error.message) : "";
+      } catch (e) {}
+
+      if (status === 429) {
+        return {
+          ok: false,
+          rateLimited: true,
+          status: 429,
+          model: model,
+          message: "Gemini API 請求過於頻繁，請稍候再試"
+        };
+      }
+
+      const lowerMsg = apiMsg.toLowerCase();
+      const isModelMissing = (
+        status === 404 ||
+        lowerMsg.indexOf("model not found") !== -1 ||
+        lowerMsg.indexOf("is not found for api version") !== -1 ||
+        lowerMsg.indexOf("not supported for generatecontent") !== -1
+      );
+
+      if (isModelMissing && i < candidates.length - 1) {
+        console.log("Gemini 模型 " + model + " 不可用 (HTTP " + status + ")，嘗試下一個備援模型...");
+        lastError = { ok: false, status: status, model: model, message: apiMsg || ("模型不可用: " + model) };
+        continue;
+      }
+
+      return {
+        ok: false,
+        status: status,
+        model: model,
+        message: apiMsg || ("Gemini API 錯誤 (HTTP " + status + ")")
+      };
+    } catch (e) {
+      console.log("Gemini (" + model + ") 呼叫例外: " + e.message);
+      lastError = {
+        ok: false,
+        model: model,
+        message: "Gemini API 連線失敗: " + e.message
+      };
+    }
+  }
+
+  return lastError;
+}
+
+/**
+ * 正規化 Hashtag 陣列或字串（補 #、去除空白與標點、限制長度、去重）
+ */
+function _normalizeHashtags(rawTags, maxCount) {
+  const limit = (typeof maxCount === "number" && maxCount > 0) ? maxCount : 5;
+  let items = [];
+  if (Array.isArray(rawTags)) {
+    items = rawTags;
+  } else if (typeof rawTags === "string") {
+    items = rawTags.split(/[\s,，、;；]+/);
+  } else {
+    return [];
+  }
+
+  const result = [];
+  const seen = new Set();
+  const punctRe = /[，。、！？!?,.;:：；"'「」『』()（）\[\]【】/\\|]+/g;
+
+  for (let i = 0; i < items.length; i++) {
+    let text = String(items[i] || "").trim();
+    if (!text) continue;
+    text = text.replace(/^#+/, "").replace(/\s+/g, "").replace(punctRe, "").replace(/^#+|#+$/g, "").replace(/#+/g, "");
+    if (text.length < 1 || text.length > 16) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push("#" + text);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+/**
+ * 合併既有標籤字串與新產生的 Hashtag 陣列（保留既有順序並去重）
+ */
+function _mergeHashtagStrings(existingStr, newTagArray) {
+  const existingRaw = String(existingStr || "").trim();
+  const merged = [];
+  const seen = new Set();
+
+  if (existingRaw) {
+    const existingTokens = existingRaw.split(/[\s,]+/).filter(t => t.trim().length > 0);
+    for (let i = 0; i < existingTokens.length; i++) {
+      const cleaned = existingTokens[i].trim();
+      const withHash = cleaned.startsWith("#") ? cleaned : ("#" + cleaned);
+      const key = withHash.slice(1).toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        merged.push(withHash);
       }
     }
-  } catch (e) {
-    console.log("Gemini API 呼叫失敗: " + e.message);
   }
-  return "";
+
+  const normalizedNew = _normalizeHashtags(newTagArray, 10);
+  for (let i = 0; i < normalizedNew.length; i++) {
+    const tag = normalizedNew[i];
+    const key = tag.slice(1).toLowerCase();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      merged.push(tag);
+    }
+  }
+
+  return merged.join(" ");
+}
+
+/**
+ * 呼叫 Gemini 產生生活日記評語（僅產生 summary）
+ */
+function generateAISummary(content) {
+  if (!content || String(content).trim().length < 5) return "";
+  const prompt = "你是寫日記使用者的貼心好友與生活陪伴者。請閱讀以下日記內容，用繁體中文寫出一句 15~35 字、溫暖有同理心、富有生活哲思或鼓勵意味的簡短生活評語（請勿加上任何前綴、引號或括號）。\n\n日記內容：\n" + String(content).trim().slice(0, 2000);
+
+  const schema = {
+    type: "OBJECT",
+    properties: {
+      summary: { type: "STRING" }
+    },
+    required: ["summary"]
+  };
+
+  const res = _callGeminiJson(prompt, schema, { temperature: 0.7, maxOutputTokens: 256 });
+  if (!res.ok || !res.data || typeof res.data.summary !== "string") return "";
+  return res.data.summary.trim().replace(/^[\"「『]|[\"」』]$/g, "");
+}
+
+/**
+ * 單次呼叫 Gemini 同時產生溫暖生活評語與 3~5 個具體繁體中文 Hashtag
+ */
+function generateAIAnalysis(content) {
+  const cleanContent = String(content || "").trim();
+  if (cleanContent.length < 5) return { summary: "", tags: [], model: "" };
+
+  const prompt =
+    "你是寫日記使用者的貼心好友與生活整理助手。請閱讀以下日記內容，一次完成兩件事：\n" +
+    "1. summary：用繁體中文寫出一句 15~35 字、溫暖有同理心、富有生活哲思或鼓勵意味的簡短生活評語（請勿加上前綴、引號或括號）。\n" +
+    "2. tags：依日記內容自由發想 3~5 個具體的繁體中文 Hashtag（涵蓋地點、活動、人物、食物、事件或核心主題，避免過於空泛的詞如「今天」「日記」「生活」；每個 2~10 字、以 # 開頭、不含空白與標點）。\n\n" +
+    "日記內容：\n" + cleanContent.slice(0, 2000);
+
+  const schema = {
+    type: "OBJECT",
+    properties: {
+      summary: { type: "STRING" },
+      tags: {
+        type: "ARRAY",
+        items: { type: "STRING" }
+      }
+    },
+    required: ["summary", "tags"]
+  };
+
+  const res = _callGeminiJson(prompt, schema, { temperature: 0.6, maxOutputTokens: 512 });
+  if (!res.ok || !res.data) return { summary: "", tags: [], model: res.model || "" };
+
+  const summary = (typeof res.data.summary === "string")
+    ? res.data.summary.trim().replace(/^[\"「『]|[\"」』]$/g, "")
+    : "";
+  const tags = _normalizeHashtags(res.data.tags, 5);
+  return { summary: summary, tags: tags, model: res.model || "" };
+}
+
+/**
+ * 專供前端「AI 產生標籤」按鈕呼叫
+ */
+function generateAITags(content, existingTags) {
+  const cleanContent = String(content || "").trim();
+  if (cleanContent.length < 5) {
+    return {
+      success: false,
+      message: "請先輸入至少 5 個字的日記內容，再讓 AI 分析標籤。"
+    };
+  }
+
+  const existingStr = String(existingTags || "").trim();
+  const avoidHint = existingStr
+    ? ("\n使用者目前已填入的標籤：" + existingStr + "。請避免重複這些標籤，並補充其他不同面向的標籤。")
+    : "";
+
+  const prompt =
+    "你是日記整理助手。請閱讀以下日記內容，依內容自由發想 3~5 個具體的繁體中文 Hashtag。\n" +
+    "要求：\n" +
+    "- 涵蓋日記中的地點、活動、人物、食物、事件或核心主題。\n" +
+    "- 避免過於空泛的詞（如「今天」「日記」「記錄」）。\n" +
+    "- 每個標籤 2~10 字，以 # 開頭，不含空白與標點符號。" +
+    avoidHint +
+    "\n\n日記內容：\n" + cleanContent.slice(0, 2000);
+
+  const schema = {
+    type: "OBJECT",
+    properties: {
+      tags: {
+        type: "ARRAY",
+        items: { type: "STRING" }
+      }
+    },
+    required: ["tags"]
+  };
+
+  const res = _callGeminiJson(prompt, schema, { temperature: 0.6, maxOutputTokens: 384 });
+  if (!res.ok) {
+    return {
+      success: false,
+      rateLimited: !!res.rateLimited,
+      message: res.message || "AI 產生標籤失敗"
+    };
+  }
+
+  const normalized = _normalizeHashtags(res.data ? res.data.tags : [], 5);
+  if (normalized.length === 0) {
+    return {
+      success: false,
+      message: "AI 未能分析出合適的標籤，請補充更多內容後再試一次。"
+    };
+  }
+
+  return {
+    success: true,
+    tags: normalized,
+    tagsText: normalized.join(" "),
+    mergedText: _mergeHashtagStrings(existingStr, normalized),
+    model: res.model || ""
+  };
+}
+
+/**
+ * 找出 Logs 工作表中「標籤欄空白且內文至少 5 字」的歷史日記（由最新往最舊排序）
+ */
+function _findRowsMissingTags(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+
+  const tz = Session.getScriptTimeZone();
+  const values = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  const missing = [];
+
+  for (let i = values.length - 1; i >= 0; i--) {
+    const row = values[i];
+    const id = String(row[0] || "").trim();
+    if (!id || id === "ID") continue;
+    const content = String(row[3] || "").trim();
+    const tags = String(row[5] || "").trim();
+    if (tags !== "" || content.length < 5) continue;
+
+    let dateStr = "";
+    try {
+      if (row[1]) dateStr = Utilities.formatDate(new Date(row[1]), tz, "yyyy/MM/dd");
+    } catch (e) {}
+
+    missing.push({
+      rowNumber: i + 2,
+      id: id,
+      dateStr: dateStr,
+      content: content
+    });
+  }
+
+  return missing;
+}
+
+/**
+ * 批次為缺少標籤的歷史日記補上 Hashtag（不覆蓋已有標籤）
+ */
+function batchGenerateMissingTags(options) {
+  const opts = options || {};
+  const dryRun = opts.dryRun === true;
+  let batchSize = parseInt(opts.batchSize, 10);
+  if (isNaN(batchSize)) batchSize = 15;
+  batchSize = Math.max(1, Math.min(30, batchSize));
+
+  let chunkSize = parseInt(opts.chunkSize, 10);
+  if (isNaN(chunkSize)) chunkSize = 5;
+  chunkSize = Math.max(1, Math.min(8, chunkSize));
+
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName("Logs");
+    if (!sheet) {
+      return { success: false, message: "找不到 Logs 工作表" };
+    }
+
+    const missingRows = _findRowsMissingTags(sheet);
+
+    if (dryRun) {
+      return {
+        success: true,
+        totalMissing: missingRows.length,
+        sample: missingRows.slice(0, 3).map(function(r) {
+          return { id: r.id, dateStr: r.dateStr };
+        })
+      };
+    }
+
+    if (missingRows.length === 0) {
+      return {
+        success: true,
+        processedCount: 0,
+        updatedCount: 0,
+        skippedCount: 0,
+        remainingCount: 0,
+        updatedItems: [],
+        rateLimited: false,
+        message: "所有具內文的日記都已經有標籤囉！"
+      };
+    }
+
+    const targets = missingRows.slice(0, batchSize);
+    let processedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    let rateLimited = false;
+    let lastErrorMessage = "";
+    let usedModel = "";
+    const updatedItems = [];
+
+    const schema = {
+      type: "OBJECT",
+      properties: {
+        items: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              idx: { type: "INTEGER" },
+              tags: {
+                type: "ARRAY",
+                items: { type: "STRING" }
+              }
+            },
+            required: ["idx", "tags"]
+          }
+        }
+      },
+      required: ["items"]
+    };
+
+    for (let start = 0; start < targets.length; start += chunkSize) {
+      const chunk = targets.slice(start, start + chunkSize);
+      const entriesText = chunk.map(function(item, idx) {
+        const snippet = item.content.replace(/\s+/g, " ").slice(0, 600);
+        return "[idx=" + idx + "] (" + (item.dateStr || "無日期") + ") " + snippet;
+      }).join("\n\n");
+
+      const prompt =
+        "你是日記整理助手。請為以下每一篇日記各自發想 3~5 個具體的繁體中文 Hashtag（涵蓋地點、活動、人物、食物、事件或核心主題，避免過於空泛的字詞如「今天」「日記」「記錄」；每個 2~10 字、以 # 開頭、不含空白與標點）。\n" +
+        "請嚴格依照每篇標示的 idx 回傳對應結果，不可遺漏或錯置：\n\n" +
+        entriesText;
+
+      const res = _callGeminiJson(prompt, schema, { temperature: 0.5, maxOutputTokens: 1024 });
+      if (!res.ok) {
+        lastErrorMessage = res.message || "Gemini 批次補標失敗";
+        if (res.rateLimited) {
+          rateLimited = true;
+          break;
+        }
+        skippedCount += chunk.length;
+        processedCount += chunk.length;
+        if (res.code === "NO_API_KEY") {
+          break;
+        }
+        continue;
+      }
+
+      usedModel = res.model || usedModel;
+      const returnedItems = (res.data && Array.isArray(res.data.items)) ? res.data.items : [];
+      const handledIdx = new Set();
+
+      for (let k = 0; k < returnedItems.length; k++) {
+        const entry = returnedItems[k];
+        if (!entry || typeof entry.idx !== "number" || Math.floor(entry.idx) !== entry.idx) continue;
+        const idx = entry.idx;
+        if (idx < 0 || idx >= chunk.length || handledIdx.has(idx)) continue;
+        handledIdx.add(idx);
+
+        const target = chunk[idx];
+        const cell = sheet.getRange(target.rowNumber, 6);
+        const currentVal = String(cell.getValue() || "").trim();
+        if (currentVal !== "") {
+          skippedCount++;
+          continue;
+        }
+
+        const normalized = _normalizeHashtags(entry.tags, 5);
+        if (normalized.length === 0) {
+          skippedCount++;
+          continue;
+        }
+
+        const tagStr = normalized.join(" ");
+        cell.setValue(tagStr);
+        updatedCount++;
+        updatedItems.push({
+          id: target.id,
+          dateStr: target.dateStr,
+          tags: tagStr
+        });
+      }
+
+      skippedCount += (chunk.length - handledIdx.size);
+      processedCount += chunk.length;
+
+      if (start + chunkSize < targets.length) {
+        Utilities.sleep(400);
+      }
+    }
+
+    const remainingCount = _findRowsMissingTags(sheet).length;
+    let msg = "本次處理 " + processedCount + " 筆，成功補標 " + updatedCount + " 筆";
+    if (remainingCount > 0) {
+      msg += "，尚餘 " + remainingCount + " 筆待補標。";
+    } else {
+      msg += "，全部歷史日記已完成補標！";
+    }
+    if (rateLimited) {
+      msg = "⚠️ API 請求暫時過於頻繁，已先儲存 " + updatedCount + " 筆結果。" + (remainingCount > 0 ? ("尚餘 " + remainingCount + " 筆。") : "");
+    } else if (updatedCount === 0 && lastErrorMessage) {
+      msg = lastErrorMessage;
+    }
+
+    return {
+      success: !(updatedCount === 0 && lastErrorMessage && !rateLimited),
+      processedCount: processedCount,
+      updatedCount: updatedCount,
+      skippedCount: skippedCount,
+      remainingCount: remainingCount,
+      updatedItems: updatedItems,
+      rateLimited: rateLimited,
+      model: usedModel,
+      message: msg
+    };
+  } catch (e) {
+    return { success: false, message: "批次補標失敗：" + e.message };
+  }
+}
+
+/**
+ * 供 Apps Script 編輯器手動執行一次批次補標（預設一次處理 25 筆）
+ */
+function backfillMissingTagsBatch() {
+  const result = batchGenerateMissingTags({ batchSize: 25, chunkSize: 5 });
+  console.log(JSON.stringify(result, null, 2));
+  return result;
 }
 
 /**
