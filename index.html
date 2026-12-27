@@ -316,6 +316,19 @@
       
       /* 日期標題列排版與按鈕 */
       .diary-date-header { display: flex; align-items: center; justify-content: space-between; font-size: 1.25em; font-weight: 700; color: #5e72e4; border-bottom: 2px solid #f4f5f7; padding-bottom: 12px; margin-bottom: 20px; flex-wrap: wrap; gap: 8px; }
+      .diary-date-title-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+      .diary-solar-date { white-space: nowrap; }
+      .diary-lunar-date {
+        font-size: 0.72em;
+        font-weight: 500;
+        color: #6b7a99;
+        background: #f4f7fe;
+        border: 1px solid #e2e8f8;
+        padding: 2px 9px;
+        border-radius: 12px;
+        white-space: nowrap;
+        line-height: 1.4;
+      }
       .date-quick-jump-btn { background: #f4f7fe; color: #5e72e4; border: 1px solid #d2d6da; border-radius: 16px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; }
       .date-quick-jump-btn:hover { background: #5e72e4; color: white; border-color: #5e72e4; }
 
@@ -886,6 +899,119 @@
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;")
           .replace(/'/g, "&#039;");
+      }
+
+      // --- ✨ 日期解析、週幾與農曆換算（優先使用原生 Temporal，降級至 Intl Chinese Calendar） ---
+      const WEEKDAY_TW = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+      const LUNAR_MONTH_NAMES = ['正', '二', '三', '四', '五', '六', '七', '八', '九', '十', '冬', '臘'];
+      const LUNAR_DAY_NAMES = [
+        '', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
+        '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
+        '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'
+      ];
+      const LUNAR_MONTH_TEXT_MAP = {
+        '正': 1, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6,
+        '七': 7, '八': 8, '九': 9, '十': 10, '十一': 11, '冬': 11,
+        '十二': 12, '臘': 12, '腊': 12
+      };
+
+      const chineseLunarFormatter = (() => {
+        try {
+          return new Intl.DateTimeFormat('zh-TW-u-ca-chinese', {
+            timeZone: 'Asia/Taipei',
+            month: 'numeric',
+            day: 'numeric'
+          });
+        } catch (e) {
+          return null;
+        }
+      })();
+
+      function isCalendarSupported(calendarId) {
+        try {
+          return Intl.supportedValuesOf('calendar').includes(calendarId);
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function parseDiaryDateParts(dateStr) {
+        const match = String(dateStr || '').trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+        if (!match) return null;
+        const year = parseInt(match[1], 10);
+        const month = parseInt(match[2], 10);
+        const day = parseInt(match[3], 10);
+        // UTC 04:00 恆等於 Asia/Taipei (UTC+8) 正午 12:00，避免時區或夏令時間跨日漂移
+        const utcNoonTaipei = new Date(Date.UTC(year, month - 1, day, 4, 0, 0));
+        if (
+          utcNoonTaipei.getUTCFullYear() !== year ||
+          utcNoonTaipei.getUTCMonth() !== month - 1 ||
+          utcNoonTaipei.getUTCDate() !== day
+        ) {
+          return null;
+        }
+        return { year, month, day, utcNoonTaipei };
+      }
+
+      function formatLunarMonthDay(monthNum, dayNum, isLeap) {
+        if (!monthNum || monthNum < 1 || monthNum > 12 || !dayNum || dayNum < 1 || dayNum > 30) {
+          return '';
+        }
+        return `農曆${isLeap ? '閏' : ''}${LUNAR_MONTH_NAMES[monthNum - 1]}月${LUNAR_DAY_NAMES[dayNum]}`;
+      }
+
+      function getDiaryDateMeta(dateStr) {
+        const raw = String(dateStr || '').trim();
+        const result = { raw, weekday: '', lunar: '', withWeekday: raw, fullText: raw };
+        const parts = parseDiaryDateParts(raw);
+        if (!parts) return result;
+
+        const { year, month, day, utcNoonTaipei } = parts;
+        let weekday = '';
+        let lunar = '';
+
+        // 優先路徑：原生 Temporal + monthCode（穩定識別閏月）
+        if (typeof Temporal !== 'undefined' && isCalendarSupported('chinese')) {
+          try {
+            const isoDate = Temporal.PlainDate.from({ year, month, day });
+            weekday = WEEKDAY_TW[isoDate.dayOfWeek % 7] || '';
+            const chineseDate = isoDate.withCalendar('chinese');
+            const codeMatch = String(chineseDate.monthCode || '').match(/^M(\d{2})(L?)$/);
+            if (codeMatch) {
+              const mNum = parseInt(codeMatch[1], 10);
+              const isLeap = codeMatch[2] === 'L';
+              lunar = formatLunarMonthDay(mNum, chineseDate.day, isLeap);
+            }
+          } catch (e) {}
+        }
+
+        // 降級路徑：Safari / 未支援 Temporal 的瀏覽器
+        if (!weekday) {
+          weekday = WEEKDAY_TW[utcNoonTaipei.getUTCDay()] || '';
+        }
+        if (!lunar && chineseLunarFormatter) {
+          try {
+            const fmtParts = chineseLunarFormatter.formatToParts(utcNoonTaipei);
+            const mVal = (fmtParts.find(p => p.type === 'month') || {}).value || '';
+            const dVal = (fmtParts.find(p => p.type === 'day') || {}).value || '';
+            const isLeap = mVal.includes('閏') || mVal.includes('闰') || mVal.includes('bis');
+            const cleanedMonth = mVal.replace(/閏|闰|bis|月|\s+/g, '');
+            let mNum = parseInt(cleanedMonth, 10);
+            if (isNaN(mNum)) mNum = LUNAR_MONTH_TEXT_MAP[cleanedMonth] || 0;
+            const dNum = parseInt(dVal.replace(/[^\d]/g, ''), 10);
+            lunar = formatLunarMonthDay(mNum, dNum, isLeap);
+          } catch (e) {}
+        }
+
+        const withWeekday = weekday ? `${raw}(${weekday})` : raw;
+        const fullText = lunar ? `${withWeekday} ${lunar}` : withWeekday;
+        return { raw, weekday, lunar, withWeekday, fullText };
+      }
+
+      function buildDiaryDateHeaderHtml(dateStr, indicatorHtml = '') {
+        const meta = getDiaryDateMeta(dateStr);
+        const lunarHtml = meta.lunar ? `<span class="diary-lunar-date">${escapeHtml(meta.lunar)}</span>` : '';
+        return `<div class="diary-date-title-group"><span class="diary-solar-date">📅 ${escapeHtml(meta.withWeekday)}</span>${lunarHtml}${indicatorHtml}</div>`;
       }
 
       function linkify(text) {
@@ -1583,7 +1709,7 @@
         const prevText = document.getElementById("roamPrevText");
         const nextText = document.getElementById("roamNextText");
 
-        dateText.innerText = targetDate;
+        dateText.innerText = getDiaryDateMeta(targetDate).withWeekday;
 
         if (exactMatch) {
           badge.innerText = "目標日";
@@ -1772,7 +1898,7 @@
           newHtml += `
             <div class="${cardClass}" id="card-${date.replace(/\//g, '-')}">
               <div class="diary-date-header">
-                <div><span>📅 ${escapeHtml(date)}</span>${indicatorHtml}</div>
+                ${buildDiaryDateHeaderHtml(date, indicatorHtml)}
                 <div>${jumpBtnHtml}</div>
               </div>
               ${entriesHtml}
@@ -1836,7 +1962,7 @@
           newHtml += `
             <div class="diary-card" id="card-${date.replace(/\//g, '-')}">
               <div class="diary-date-header">
-                <div><span>📅 ${escapeHtml(date)}</span></div>
+                ${buildDiaryDateHeaderHtml(date)}
                 <div>${jumpBtnHtml}</div>
               </div>
               ${entriesHtml}
@@ -1997,7 +2123,7 @@
         } else if (format === 'markdown') {
           let md = `# 📖 Smart Life Log 日記匯出備份\n\n匯出日期：${dateStr}  \n總篇數：${allLoadedDiaries.length} 篇\n\n---\n\n`;
           allLoadedDiaries.forEach(d => {
-            md += `## 📅 ${d.dateStr || ''} ${d.time || ''}\n\n`;
+            md += `## 📅 ${getDiaryDateMeta(d.dateStr || '').fullText} ${d.time || ''}\n\n`;
             md += `${d.content || ''}\n\n`;
             if (d.tags) md += `**標籤**：${d.tags}\n\n`;
             if (d.ai_summary) md += `> 🤖 **AI 筆記**：${d.ai_summary}\n\n`;
